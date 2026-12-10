@@ -1,110 +1,42 @@
 # AI Production Incident Investigator
 
-An AI-powered incident investigation and root-cause-analysis platform that connects application logs, metrics, traces, GitHub deployments, database activity, infrastructure signals, and AI agents to investigate production incidents and present evidence-backed findings.
+Incident AI records incidents, collects service evidence, monitors webhook deliveries and generates postmortems. The signed-in **User Guide** at **/guide** includes searchable tutorials, screenshots, FAQs and an account-specific checklist.
 
-## Architecture
+## Run locally
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│                        Frontend                               │
-│  Next.js · TypeScript · Tailwind CSS · shadcn/ui · Recharts  │
-│  Framer Motion · TanStack Query                               │
-└──────────────────────┬───────────────────────────────────────┘
-                       │ REST API
-┌──────────────────────┴───────────────────────────────────────┐
-│                        Backend                                │
-│  Node.js · Express · TypeScript                               │
-│  ┌─────────────────────────────────────────────────────────┐ │
-│  │                   AI Agent System                        │ │
-│  │  LangGraph · OpenAI · Embeddings · RAG · MCP · Tools    │ │
-│  │                                                          │ │
-│  │  Incident Manager ─── Log Analyst                       │ │
-│  │       │              ├── Metrics Analyst                 │ │
-│  │       │              ├── Trace Analyst                   │ │
-│  │       │              ├── GitHub Analyst                  │ │
-│  │       │              ├── Database Analyst                │ │
-│  │       │              ├── Root Cause Analyst              │ │
-│  │       │              └── Report Generator               │ │
-│  └─────────────────────────────────────────────────────────┘ │
-└──────────┬───────────────────┬───────────────────┬───────────┘
-           │                   │                   │
-    ┌──────┴──────┐    ┌──────┴──────┐    ┌──────┴──────┐
-    │ PostgreSQL  │    │    Redis    │    │ OpenTelemetry│
-    │ + pgvector  │    │   (Cache)   │    │ (Telemetry)  │
-    └─────────────┘    └─────────────┘    └──────────────┘
-```
+Use Node.js 22.13 or newer and install dependencies with `npm ci` in both `backend` and `frontend`. Run `npm run dev` in each directory. Open [the local application](http://localhost:3000), create an account and select **User Guide** in the sidebar.
 
-## Quick Start
+The API reads environment variables from its process and from `backend/.env` when started in that directory. The frontend reads `frontend/.env.local`. The repository-root `.env` supplies Docker Compose variables. Keep credentials out of source control.
 
-### Frontend
+| Setting | Effect |
+| --- | --- |
+| `DATABASE_URL` | Enables PostgreSQL. Initialize an empty database with `backend/src/db/schema.sql` first. The API creates its auxiliary record table at startup. Database connection failures are surfaced to the operator. |
+| `SQLITE_PATH` | With `DATABASE_URL` unset, selects the standalone SQLite file. Defaults to `incident.sqlite` in the API working directory. Both modes persist data across restarts. |
+| `BACKEND_PORT`, `FRONTEND_URL` | Set the API listener and the allowed browser origins. The default API port is 3001. |
+| `BACKEND_URL`, `NEXT_PUBLIC_API_URL` | Set the Next.js proxy destination and optional browser API base. The browser defaults to the same-origin `/api` path. |
+| `REDIS_URL` | Enables BullMQ when Redis is available at startup. Standalone development uses an in-process worker. |
+| `OPENAI_API_KEY` | Enables model-backed follow-up answers. Without a key, the agent answers from recorded incident context. |
+| `GITHUB_WEBHOOK_SECRET`, `GITLAB_WEBHOOK_SECRET`, `VERCEL_WEBHOOK_SECRET` | Configure inbound verification. Production rejects deliveries until the provider has a signing secret. |
 
-```bash
-cd frontend
-npm install
-npm run dev
-```
+For PostgreSQL and Redis through Docker, configure the root `.env` from `.env.example` and run `docker compose up -d`. Fresh Compose database volumes apply the schema automatically. Existing installations should retain their data. Run the schema only on an empty database. pgvector is optional for the core incident workflows.
 
-Open [http://localhost:3000](http://localhost:3000)
+New accounts have the engineer role. A server operator can grant administrator access to a registered account from the backend directory with `npm run grant-admin -- <email>`. Sign in again after a role change. Administrators can save shared settings, configure signing secrets and approve held workflows.
 
-### Backend
+## Architecture and data flow
 
-```bash
-cd backend
-npm install
-npm run dev
-```
+| Layer | Responsibility |
+| --- | --- |
+| Next.js App Router | Public authentication, protected workspace, incident lists and detail views, investigations, services, workflows, integrations, reports, settings and the guide. |
+| Express API | Validates input, checks sessions and returns actual records. Unknown measurements remain unmeasured. |
+| Storage | Relational PostgreSQL incidents, services and historical investigation/report tables. Auxiliary application records store graph state, service observations, sessions, settings, tasks, provider configuration and guide progress. SQLite supports standalone operation. |
+| Investigation graph | Selects logs and spans for the affected service and environment, checks matching deployments and code changes, then records the findings and timeline. |
+| Webhook worker | Normalizes deliveries from GitHub, GitLab and Vercel, records checkpoints, and holds failure reviews for an administrator. |
+| Reporting | Builds reports from the incident, recorded stages and saved report data. The browser prints to PDF and shares an authenticated link. |
 
-API runs on [http://localhost:3001](http://localhost:3001)
+Send service snapshots to `POST /api/health/services`, logs to `POST /api/logs`, spans to `POST /api/traces`, and series to `POST /api/metrics` with a signed-in engineer's bearer token. The guide's telemetry tutorial describes each payload. Provider configuration for outbound notifications, retention and indexing records preferences. Applying those policies requires corresponding infrastructure.
 
-## Design System
+## Verification
 
-| Token | Hex | Usage |
-|-------|-----|-------|
-| **Lime Spark** | `#B8E62E` | Success, active states, AI activity, primary actions |
-| **Graphite** | `#1E2028` | Dark foundation, navigation, code surfaces |
-| **Emerald Ink** | `#0A3D2E` | AI analysis, confidence, deep analytical surfaces |
-| **Champagne** | `#F5DEB3` | Warnings, important findings, attention |
-| **Royal Iris** | `#7B5EA7` | AI intelligence, agent states, reasoning |
-| **Signal Blue** | `#3B82F6` | Telemetry, traces, infrastructure, links |
-| **Porcelain** | `#F5F5F0` | Light backgrounds, content surfaces |
+Run `npm test` in `backend` for the build and isolated API lifecycle regression tests. They create a temporary SQLite database. To exercise PostgreSQL, set `TEST_DATABASE_URL` to a **dedicated test database** initialized with the project schema. The PostgreSQL tests create test accounts, incidents, observations, configuration and deliveries in that database.
 
-## Features
-
-- **Incident Dashboard** — KPI cards, active incidents, service health
-- **Incident Investigation** — AI-powered root cause analysis with evidence
-- **AI Investigation Workspace** — Split-screen investigation command center
-- **Log Explorer** — Terminal-inspired log analysis with AI anomaly detection
-- **Metrics Dashboard** — CPU, memory, latency, error rates with Recharts
-- **Trace Explorer** — Distributed tracing with waterfall visualization
-- **Deployment Analysis** — Before/after deployment comparison
-- **GitHub Intelligence** — Code change analysis and impact assessment
-- **AI Agent Control Center** — 8 specialized agents with real-time status
-- **Knowledge Base** — RAG-powered semantic search of past incidents
-- **Evaluation Dashboard** — AI accuracy, cost, and quality metrics
-- **Incident Reports** — Professional postmortem generation
-
-## Tech Stack
-
-### Frontend
-- Next.js 15 (App Router)
-- TypeScript
-- Tailwind CSS
-- shadcn/ui + Radix UI
-- Recharts
-- Framer Motion
-- TanStack Query
-- Lucide React
-
-### Backend
-- Node.js + Express
-- TypeScript
-- PostgreSQL + pgvector
-- Redis
-- OpenAI GPT-4o
-- LangGraph (agent orchestration)
-- OpenTelemetry
-- Prometheus metrics
-
-## License
-
-Private — All rights reserved.
+Run `npm run build` in `frontend` for production compilation and type checks. The guide's screenshots in `frontend/public/guide` show an isolated tutorial workspace. Its records are never loaded as application data.

@@ -1,10 +1,12 @@
 "use client";
 
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getIncidents, createIncident } from "@/lib/api";
 import { Incident } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { RequestState } from "@/components/ui/request-state";
 import Link from "next/link";
 import {
   Search, Filter, BrainCircuit, CheckCircle2, AlertTriangle,
@@ -119,16 +121,17 @@ export default function IncidentsPage() {
     });
   }, [displayIncidents, activeTab, severityFilter, searchTerm]);
 
+  if(isLoading || isError) return <RequestState loading={isLoading} error={isError} retry={()=>refetch()}/>;
   return (
-    <div className="flex flex-col h-full bg-porcelain-50 overflow-hidden">
+    <div className="route-page flex flex-col">
       {/* ── Top Header ────────────────────────────────── */}
-      <div className="bg-white border-b border-porcelain-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4 shrink-0 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="bg-red-50 p-2.5 rounded-2xl border border-red-200">
-            <AlertTriangle className="w-5 h-5 text-red-600" />
+      <div className="route-heading flex flex-wrap items-center justify-between gap-4 shrink-0 shadow-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="heading-icon">
+            <AlertTriangle className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-base font-bold text-graphite-900 tracking-tight">Production Incidents</h1>
               <span className="bg-red-100 text-red-800 border border-red-200 text-xs font-bold px-2 py-0.5 rounded-md uppercase">
                 {counts.critical} Critical
@@ -144,20 +147,21 @@ export default function IncidentsPage() {
         </div>
 
         {/* Search & Actions */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-graphite-400" />
             <input
               type="text"
+              aria-label="Search incidents or services"
               placeholder="Search incidents or services..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-9 pr-4 py-2 border border-porcelain-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-signal-500/20 focus:border-signal-500 w-60 sm:w-72 bg-white text-graphite-900 placeholder:text-graphite-400 shadow-sm"
+              className="pl-9 pr-4 py-2 border border-porcelain-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-signal-500/20 focus:border-signal-500 w-full sm:w-72 bg-white text-graphite-900 placeholder:text-graphite-400 shadow-sm"
             />
           </div>
 
           <select
-            value={severityFilter}
+            aria-label="Filter by severity" value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value)}
             className="border border-porcelain-300 rounded-xl text-xs py-2 px-3 bg-white text-graphite-700 focus:outline-none focus:ring-2 focus:ring-signal-500/20 shadow-sm font-medium"
           >
@@ -178,7 +182,7 @@ export default function IncidentsPage() {
 
           <button
             onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-colors shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-signal-600 hover:bg-signal-700 text-white rounded-xl text-xs font-bold transition-colors shadow-sm cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Report Incident</span>
@@ -219,7 +223,7 @@ export default function IncidentsPage() {
                       <div className="flex flex-col items-center justify-center gap-2">
                         <CheckCircle2 className="w-8 h-8 text-lime-500" />
                         <p className="text-sm font-bold text-graphite-800">No incidents found matching current filters</p>
-                        <p className="text-xs text-graphite-500">Your services are running smoothly or filters returned zero results.</p>
+                        <p className="text-xs text-graphite-500">Report an incident or adjust the filters to see more results.</p>
                       </div>
                     </td>
                   </tr>
@@ -352,7 +356,7 @@ export default function IncidentsPage() {
 
       {/* ── Report / Simulate Incident Modal ────────────── */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <WorkspaceDialog title="Report incident" onClose={() => setIsCreateModalOpen(false)}>
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-porcelain-300 space-y-4">
             <div className="flex items-center justify-between border-b border-porcelain-200 pb-3">
               <div className="flex items-center gap-2">
@@ -364,7 +368,7 @@ export default function IncidentsPage() {
                   <p className="text-[11px] text-graphite-500">Dispatch a live production incident to initiate AI investigation</p>
                 </div>
               </div>
-              <button onClick={() => setIsCreateModalOpen(false)} className="p-1 text-graphite-400 hover:text-graphite-900 cursor-pointer">
+              <button aria-label="Close report form" onClick={() => setIsCreateModalOpen(false)} className="p-1 text-graphite-400 hover:text-graphite-900 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -377,8 +381,8 @@ export default function IncidentsPage() {
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-graphite-700 mb-1">Incident Title *</label>
-                <input
+                <label htmlFor="newTitle" className="block text-xs font-semibold text-graphite-700 mb-1">Incident Title *</label>
+                <input id="newTitle"
                   type="text"
                   placeholder="e.g. 504 Gateway Timeout during checkout authorization"
                   value={newTitle}
@@ -390,8 +394,8 @@ export default function IncidentsPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-graphite-700 mb-1">Affected Service *</label>
-                  <input
+                  <label htmlFor="newService" className="block text-xs font-semibold text-graphite-700 mb-1">Affected Service *</label>
+                  <input id="newService"
                     type="text"
                     placeholder="e.g. checkout-service"
                     value={newService}
@@ -401,8 +405,8 @@ export default function IncidentsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-graphite-700 mb-1">Severity *</label>
-                  <select
+                  <label htmlFor="newSeverity" className="block text-xs font-semibold text-graphite-700 mb-1">Severity *</label>
+                  <select id="newSeverity"
                     value={newSeverity}
                     onChange={(e) => setNewSeverity(e.target.value as any)}
                     className="w-full text-xs px-3 py-2 border border-porcelain-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-signal-500/20 bg-white text-graphite-900 font-medium"
@@ -417,8 +421,8 @@ export default function IncidentsPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-graphite-700 mb-1">Environment</label>
-                  <select
+                  <label htmlFor="newEnvironment" className="block text-xs font-semibold text-graphite-700 mb-1">Environment</label>
+                  <select id="newEnvironment"
                     value={newEnvironment}
                     onChange={(e) => setNewEnvironment(e.target.value as any)}
                     className="w-full text-xs px-3 py-2 border border-porcelain-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-signal-500/20 bg-white text-graphite-900 font-medium"
@@ -438,8 +442,8 @@ export default function IncidentsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-graphite-700 mb-1">Impact Description</label>
-                <textarea
+                <label htmlFor="newImpact" className="block text-xs font-semibold text-graphite-700 mb-1">Impact Description</label>
+                <textarea id="newImpact"
                   rows={2}
                   placeholder="Detail symptoms, user impact, or telemetry alerts observed..."
                   value={newImpact}
@@ -459,7 +463,7 @@ export default function IncidentsPage() {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-sm transition-colors cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-2 bg-signal-600 hover:bg-signal-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-sm transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   {isSubmitting ? "Dispatching..." : "Create & Launch Investigation"}
@@ -467,7 +471,7 @@ export default function IncidentsPage() {
               </div>
             </form>
           </div>
-        </div>
+        </WorkspaceDialog>
       )}
     </div>
   );

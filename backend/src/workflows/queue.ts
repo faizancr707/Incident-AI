@@ -40,6 +40,8 @@ export class MockQueue implements IWorkflowQueue {
   public readonly name: string;
   private pendingJobs: WorkflowJobPayload[] = [];
   private activeJobs: number = 0;
+  private completedJobs = 0;
+  private failedJobs = 0;
   private readonly concurrency: number = 3;
   private readonly maxRetries: number = 5;
   private handler: WorkflowJobHandler | null = null;
@@ -99,6 +101,7 @@ export class MockQueue implements IWorkflowQueue {
             attemptsMade: job.attemptsMade,
           });
         }
+        this.completedJobs++;
         logger.info(`MockQueue job completed successfully: "${job.name}" [${job.id}]`);
       } catch (err: unknown) {
         const error = err as Error;
@@ -119,6 +122,7 @@ export class MockQueue implements IWorkflowQueue {
             }
           }, delay);
         } else {
+          this.failedJobs++;
           logger.error(`MockQueue job "${job.name}" [${job.id}] permanently failed after ${this.maxRetries} retries`);
         }
       } finally {
@@ -132,8 +136,8 @@ export class MockQueue implements IWorkflowQueue {
     return {
       waiting: this.pendingJobs.length,
       active: this.activeJobs,
-      completed: 0,
-      failed: 0,
+      completed: this.completedJobs,
+      failed: this.failedJobs,
     };
   }
 
@@ -149,7 +153,8 @@ export class MockQueue implements IWorkflowQueue {
 let bullQueue: Queue | null = null;
 const mockQueueInstance = new MockQueue(QUEUE_NAME);
 
-if (isRedisAvailable()) {
+function initializeQueue() {
+ if (isRedisAvailable()) {
   try {
     const redisConn = getRedisConnection();
     if (redisConn instanceof IORedis) {
@@ -174,6 +179,7 @@ if (isRedisAvailable()) {
   }
 }
 
+}
 /**
  * Unified workflow queue interface.
  * Delegates to BullMQ if Redis is active, or to MockQueue if in-memory fallback.
@@ -182,7 +188,7 @@ export const workflowQueue: IWorkflowQueue = {
   name: QUEUE_NAME,
 
   async add(name: string, data: unknown, opts?: Record<string, unknown>): Promise<{ id?: string; name: string; data: unknown }> {
-    if (bullQueue && isRedisAvailable()) {
+    if (bullQueue) {
       const job = await bullQueue.add(name, data, {
         removeOnComplete: { count: 100 },
         removeOnFail: { count: 50 },
@@ -194,7 +200,7 @@ export const workflowQueue: IWorkflowQueue = {
   },
 
   async getJobCounts() {
-    if (bullQueue && isRedisAvailable()) {
+    if (bullQueue) {
       const counts = await bullQueue.getJobCounts("waiting", "active", "completed", "failed");
       return {
         waiting: counts.waiting ?? 0,
@@ -219,7 +225,8 @@ export const workflowQueue: IWorkflowQueue = {
  * Uses BullMQ Worker if Redis available, otherwise attaches handler to MockQueue.
  */
 export function startWorker(handler: WorkflowJobHandler): IWorkflowWorker {
-  if (isRedisAvailable()) {
+  initializeQueue();
+  if (bullQueue) {
     try {
       const redisConn = getRedisConnection();
       if (redisConn instanceof IORedis) {
@@ -263,6 +270,7 @@ export function startWorker(handler: WorkflowJobHandler): IWorkflowWorker {
     }
   }
 
+  bullQueue=null;
   logger.info(`Starting MockQueue in-memory worker for "${QUEUE_NAME}"`);
   mockQueueInstance.setHandler(handler);
 

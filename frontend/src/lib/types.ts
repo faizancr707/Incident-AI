@@ -182,6 +182,8 @@ export interface KnowledgeEntry {
 }
 
 export interface IncidentReport {
+  startedAt:Date;
+  status:IncidentStatus;
   incidentId: string;
   executiveSummary: string;
   impact: { description: string; requestsAffected: number; usersAffected: number; revenueImpact?: string };
@@ -196,6 +198,7 @@ export interface IncidentReport {
 }
 
 export interface ServiceHealth {
+  environment?: Environment;
   name: string;
   status: "healthy" | "degraded" | "down";
   latencyP99: number;

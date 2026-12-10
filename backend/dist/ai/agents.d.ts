@@ -59,7 +59,7 @@ interface EvidenceItem {
     type: string;
     title: string;
     description: string;
-    confidence: number;
+    confidence?: number;
     source: string;
     timestamp: Date;
     data: Record<string, unknown>;
@@ -67,13 +67,13 @@ interface EvidenceItem {
 interface Hypothesis {
     id: string;
     summary: string;
-    confidence: number;
+    confidence?: number;
     supportingEvidence: string[];
     contradictingEvidence: string[];
 }
 interface RootCause {
     summary: string;
-    confidence: number;
+    confidence?: number;
     evidence: string[];
     recommendation: string;
     contributingFactors: string[];
@@ -90,6 +90,16 @@ interface AgentMessage {
     };
 }
 export declare const agentConfigs: AgentConfig[];
+declare const InvestigationAnnotation: import("@langchain/langgraph").AnnotationRoot<{
+    incidentId: import("@langchain/langgraph").LastValue<string>;
+    currentStep: import("@langchain/langgraph").LastValue<string>;
+    steps: import("@langchain/langgraph").BinaryOperatorAggregate<InvestigationStepState[], InvestigationStepState[]>;
+    evidence: import("@langchain/langgraph").BinaryOperatorAggregate<EvidenceItem[], EvidenceItem[]>;
+    hypotheses: import("@langchain/langgraph").BinaryOperatorAggregate<Hypothesis[], Hypothesis[]>;
+    rootCause: import("@langchain/langgraph").BinaryOperatorAggregate<RootCause | null, RootCause | null>;
+    agentMessages: import("@langchain/langgraph").BinaryOperatorAggregate<AgentMessage[], AgentMessage[]>;
+    metadata: import("@langchain/langgraph").BinaryOperatorAggregate<Record<string, unknown>, Record<string, unknown>>;
+}>;
 export declare function createInvestigationWorkflow(): import("@langchain/langgraph").CompiledStateGraph<import("@langchain/langgraph").StateType<{
     incidentId: import("@langchain/langgraph").LastValue<string>;
     currentStep: import("@langchain/langgraph").LastValue<string>;
@@ -108,7 +118,7 @@ export declare function createInvestigationWorkflow(): import("@langchain/langgr
     rootCause: import("@langchain/langgraph").BinaryOperatorAggregate<RootCause | null, RootCause | null>;
     agentMessages: import("@langchain/langgraph").BinaryOperatorAggregate<AgentMessage[], AgentMessage[]>;
     metadata: import("@langchain/langgraph").BinaryOperatorAggregate<Record<string, unknown>, Record<string, unknown>>;
-}>, "report" | "collect_logs" | "detect" | "analyze_traces" | "inspect_deployment" | "analyze_database" | "search_knowledge" | "synthesize" | "__start__", {
+}>, "report" | "__start__" | "collect_logs" | "detect" | "analyze_traces" | "inspect_deployment" | "analyze_database" | "search_knowledge" | "synthesize", {
     incidentId: import("@langchain/langgraph").LastValue<string>;
     currentStep: import("@langchain/langgraph").LastValue<string>;
     steps: import("@langchain/langgraph").BinaryOperatorAggregate<InvestigationStepState[], InvestigationStepState[]>;
@@ -127,7 +137,8 @@ export declare function createInvestigationWorkflow(): import("@langchain/langgr
     agentMessages: import("@langchain/langgraph").BinaryOperatorAggregate<AgentMessage[], AgentMessage[]>;
     metadata: import("@langchain/langgraph").BinaryOperatorAggregate<Record<string, unknown>, Record<string, unknown>>;
 }, import("@langchain/langgraph").StateDefinition>;
-export declare function getInvestigationState(incidentId: string): import("@langchain/langgraph").StateType<{
+export declare function getInvestigationState(incidentId: string): Promise<typeof InvestigationAnnotation.State | null>;
+export declare function executeInvestigation(incidentId: string): Promise<import("@langchain/langgraph").StateType<{
     incidentId: import("@langchain/langgraph").LastValue<string>;
     currentStep: import("@langchain/langgraph").LastValue<string>;
     steps: import("@langchain/langgraph").BinaryOperatorAggregate<InvestigationStepState[], InvestigationStepState[]>;
@@ -136,8 +147,8 @@ export declare function getInvestigationState(incidentId: string): import("@lang
     rootCause: import("@langchain/langgraph").BinaryOperatorAggregate<RootCause | null, RootCause | null>;
     agentMessages: import("@langchain/langgraph").BinaryOperatorAggregate<AgentMessage[], AgentMessage[]>;
     metadata: import("@langchain/langgraph").BinaryOperatorAggregate<Record<string, unknown>, Record<string, unknown>>;
-}> | null;
-export declare function executeInvestigation(incidentId: string): import("@langchain/langgraph").StateType<{
+}> | null>;
+export declare function streamInvestigation(incidentId: string): Promise<import("@langchain/langgraph").StateType<{
     incidentId: import("@langchain/langgraph").LastValue<string>;
     currentStep: import("@langchain/langgraph").LastValue<string>;
     steps: import("@langchain/langgraph").BinaryOperatorAggregate<InvestigationStepState[], InvestigationStepState[]>;
@@ -146,16 +157,6 @@ export declare function executeInvestigation(incidentId: string): import("@langc
     rootCause: import("@langchain/langgraph").BinaryOperatorAggregate<RootCause | null, RootCause | null>;
     agentMessages: import("@langchain/langgraph").BinaryOperatorAggregate<AgentMessage[], AgentMessage[]>;
     metadata: import("@langchain/langgraph").BinaryOperatorAggregate<Record<string, unknown>, Record<string, unknown>>;
-}>;
-export declare function streamInvestigation(incidentId: string): import("@langchain/langgraph").StateType<{
-    incidentId: import("@langchain/langgraph").LastValue<string>;
-    currentStep: import("@langchain/langgraph").LastValue<string>;
-    steps: import("@langchain/langgraph").BinaryOperatorAggregate<InvestigationStepState[], InvestigationStepState[]>;
-    evidence: import("@langchain/langgraph").BinaryOperatorAggregate<EvidenceItem[], EvidenceItem[]>;
-    hypotheses: import("@langchain/langgraph").BinaryOperatorAggregate<Hypothesis[], Hypothesis[]>;
-    rootCause: import("@langchain/langgraph").BinaryOperatorAggregate<RootCause | null, RootCause | null>;
-    agentMessages: import("@langchain/langgraph").BinaryOperatorAggregate<AgentMessage[], AgentMessage[]>;
-    metadata: import("@langchain/langgraph").BinaryOperatorAggregate<Record<string, unknown>, Record<string, unknown>>;
-}> | null;
+}> | null>;
 export {};
 //# sourceMappingURL=agents.d.ts.map

@@ -233,4 +233,13 @@ export function getRedisConnection(): IORedis | MockRedis {
   return mockClient;
 }
 
+export async function waitForRedis() {
+  if (!redisClient || redisClient.status==="end" || redisClient.status==="ready") return;
+  await new Promise<void>(resolve=>{
+    const client=redisClient!;
+    function done(){clearTimeout(timer);client.off("ready",done);client.off("end",done);resolve();}
+    const timer=setTimeout(done,3000);
+    client.once("ready",done);client.once("end",done);
+  });
+}
 export { IORedis };

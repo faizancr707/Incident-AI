@@ -4,13 +4,13 @@
 /* ── Extensions ────────────────────────────────────────── */
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE EXTENSION IF NOT EXISTS "vector";  -- pgvector for embeddings
+-- Embedding search is enabled below when pgvector is installed.
 
 /* ── Enums ─────────────────────────────────────────────── */
 CREATE TYPE severity_level AS ENUM ('critical', 'high', 'medium', 'low');
 CREATE TYPE incident_status AS ENUM ('detected', 'investigating', 'identified', 'monitoring', 'resolved');
 CREATE TYPE environment_type AS ENUM ('production', 'staging', 'development');
-CREATE TYPE agent_status AS ENUM ('idle', 'running', 'completed', 'failed', 'paused');
+CREATE TYPE agent_status AS ENUM ('pending', 'idle', 'running', 'completed', 'failed', 'paused');
 CREATE TYPE evidence_type AS ENUM ('log', 'trace', 'metric', 'deployment', 'code_change', 'database', 'historical');
 CREATE TYPE deployment_status AS ENUM ('success', 'failed', 'rolling_back', 'in_progress');
 
@@ -182,12 +182,17 @@ CREATE TABLE knowledge_entries (
   tags TEXT[] DEFAULT '{}',
   related_incidents UUID[] DEFAULT '{}',
   workspace_id UUID REFERENCES workspaces(id),
-  embedding vector(1536), -- OpenAI text-embedding-3-small dimension
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE INDEX idx_knowledge_embedding ON knowledge_entries USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM pg_available_extensions WHERE name = 'vector') THEN
+    CREATE EXTENSION IF NOT EXISTS vector;
+    ALTER TABLE knowledge_entries ADD COLUMN embedding vector(1536);
+    CREATE INDEX idx_knowledge_embedding ON knowledge_entries USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+  END IF;
+END $$;
 CREATE INDEX idx_knowledge_type ON knowledge_entries(type);
 CREATE INDEX idx_knowledge_tags ON knowledge_entries USING GIN(tags);
 
@@ -223,7 +228,3 @@ CREATE TABLE incident_reports (
   approved_by UUID REFERENCES users(id),
   approved_at TIMESTAMPTZ
 );
-
-/* ── Seed Data ─────────────────────────────────────────── */
-
-INSERT INTO workspaces (name, slug) VALUES ('Acme Corp', 'acme-corp');

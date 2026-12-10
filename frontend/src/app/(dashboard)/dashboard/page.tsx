@@ -1,26 +1,29 @@
 "use client";
 
 import React from "react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { 
   Activity, Clock, CheckCircle2, BrainCircuit, ShieldAlert, Zap, ChevronRight, Plus
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { getIncidents, getKpiMetrics, getServicesHealth } from "@/lib/api";
+import { RequestState } from "@/components/ui/request-state";
 import Link from "next/link";
+import { DepthMark } from "@/components/ui/depth-mark";
 
 export default function DashboardPage() {
-  const { data: incidents = [], isLoading: isLoading_incidents } = useQuery({ queryKey: ['incidents'], queryFn: getIncidents });
-  const { data: kpiMetrics, isLoading: isLoading_kpi } = useQuery({ queryKey: ['kpiMetrics'], queryFn: getKpiMetrics });
-  const { data: serviceHealthData = [], isLoading: isLoading_services } = useQuery({ queryKey: ['servicesHealth'], queryFn: getServicesHealth });
+  const reduceMotion = useReducedMotion();
+  const { data: incidents = [], isLoading: isLoading_incidents,error:incidentsError,refetch:retryincidents } = useQuery({ queryKey: ['incidents'], queryFn: getIncidents });
+  const { data: kpiMetrics, isLoading: isLoading_kpi,error:kpiError,refetch:retrykpi } = useQuery({ queryKey: ['kpiMetrics'], queryFn: getKpiMetrics });
+  const { data: serviceHealthData = [], isLoading: isLoading_services,error:servicesError,refetch:retryservices } = useQuery({ queryKey: ['servicesHealth'], queryFn: getServicesHealth });
 
   const activeIncidents = incidents.filter(i => i.status !== "resolved").slice(0, 3);
-  const recentInvestigations = incidents.filter(i => i.aiInvestigation && i.aiInvestigation.confidence).slice(0, 3);
+  const recentInvestigations = incidents.filter(i => i.aiInvestigation && i.aiInvestigation.stage!=="idle").slice(0, 3);
 
   const container = {
     hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.1 } }
+    show: { opacity: 1, transition: { staggerChildren: 0.045 } }
   };
 
   const item = {
@@ -28,6 +31,7 @@ export default function DashboardPage() {
     show: { opacity: 1, y: 0 }
   };
 
+  if(incidentsError || kpiError || servicesError) return <RequestState error={incidentsError || kpiError || servicesError} retry={()=>{retryincidents();retrykpi();retryservices();}}/>;
   if (isLoading_incidents || isLoading_kpi || isLoading_services) {
     return (
       <div className="p-8 flex justify-center items-center min-h-[400px]">
@@ -37,28 +41,25 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8 min-h-screen bg-porcelain-50">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-semibold text-graphite-900 tracking-tight">Incident Overview</h1>
-        <p className="text-graphite-500">Real-time system health and AI investigation status</p>
-      </div>
+    <div className="dashboard-view max-w-7xl mx-auto space-y-7">
+      <header className="dashboard-banner"><div><h1>Incident overview</h1><p>System health and AI investigations across your services.</p></div><DepthMark/></header>
 
       <motion.div 
         variants={container} 
-        initial="hidden" 
+        initial={reduceMotion ? false : "hidden"}
         animate="show" 
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4"
+        className="kpi-grid"
       >
         <KpiCard title="Active Incidents" value={kpiMetrics?.activeIncidents ?? 0} icon={Activity} color="signal" />
         <KpiCard title="Critical Incidents" value={kpiMetrics?.criticalIncidents ?? 0} icon={ShieldAlert} color="champagne" />
-        <KpiCard title="MTTD" value={`${kpiMetrics?.mttd ?? 0}m`} icon={Zap} color="signal" />
-        <KpiCard title="MTTR" value={`${kpiMetrics?.mttr ?? 0}m`} icon={Clock} color="signal" />
+        <KpiCard title="MTTD" value={kpiMetrics?.mttd == null ? "—" : kpiMetrics.mttd+"m"} icon={Zap} color="signal" />
+        <KpiCard title="MTTR" value={kpiMetrics?.mttr == null ? "—" : kpiMetrics.mttr+"m"} icon={Clock} color="signal" />
         <KpiCard title="Investigations Running" value={kpiMetrics?.investigationsRunning ?? 0} icon={BrainCircuit} color="iris" />
         <KpiCard title="AI-Assisted Resolutions" value={kpiMetrics?.aiAssistedResolutions ?? 0} icon={CheckCircle2} color="lime" />
       </motion.div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <motion.div variants={container} initial="hidden" animate="show" className="lg:col-span-2 space-y-4">
+        <motion.div variants={container} initial={reduceMotion ? false : "hidden"} animate="show" className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-medium text-graphite-900">Active Incidents</h2>
             <Link href="/incidents" className="text-sm text-signal-600 hover:text-signal-700 font-medium flex items-center">
@@ -70,7 +71,7 @@ export default function DashboardPage() {
               <div className="surface-card bg-white border border-dashed border-porcelain-300 rounded-xl p-8 flex flex-col items-center justify-center text-center gap-3 shadow-sm">
                 <CheckCircle2 className="w-8 h-8 text-emerald-500" />
                 <div>
-                  <p className="text-sm font-semibold text-graphite-800">All Systems Operational</p>
+                  <p className="text-sm font-semibold text-graphite-800">No active incidents</p>
                   <p className="text-xs text-graphite-500 mt-1">No active incidents detected. Ingest an alert or report an incident to begin.</p>
                 </div>
                 <Link
@@ -128,7 +129,7 @@ export default function DashboardPage() {
           </div>
         </motion.div>
 
-        <motion.div variants={container} initial="hidden" animate="show" className="space-y-4">
+        <motion.div variants={container} initial={reduceMotion ? false : "hidden"} animate="show" className="space-y-4">
           <h2 className="text-lg font-medium text-graphite-900">Service Health</h2>
           <div className="grid grid-cols-1 gap-3">
             {serviceHealthData.length === 0 ? (
@@ -151,14 +152,14 @@ export default function DashboardPage() {
                   <div className="text-right flex items-center gap-4">
                     <div className="flex flex-col items-end">
                       <span className="text-xs text-graphite-500">Latency</span>
-                      <span className="text-sm font-mono text-graphite-900">{service.latencyP99 ?? 0}ms</span>
+                      <span className="text-sm font-mono text-graphite-900">{service.latencyP99 ?? "—"}ms</span>
                     </div>
                     <div className="flex flex-col items-end w-12">
                       <span className="text-xs text-graphite-500">Errors</span>
                       <span className={cn(
                         "text-sm font-mono",
                         (service.errorRate ?? 0) > 5 ? "text-red-600" : "text-graphite-900"
-                      )}>{service.errorRate ?? 0}%</span>
+                      )}>{service.errorRate ?? "—"}%</span>
                     </div>
                   </div>
                 </motion.div>
@@ -168,7 +169,7 @@ export default function DashboardPage() {
         </motion.div>
       </div>
 
-      <motion.div variants={container} initial="hidden" animate="show" className="space-y-4 pt-4">
+      <motion.div variants={container} initial={reduceMotion ? false : "hidden"} animate="show" className="space-y-4 pt-4">
         <h2 className="text-lg font-medium text-graphite-900">Recent Investigations</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {recentInvestigations.length === 0 ? (
@@ -183,7 +184,7 @@ export default function DashboardPage() {
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-xs text-graphite-500">{inc.id}</span>
                   <span className="text-xs font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded flex items-center gap-1">
-                    Confidence: {inc.aiInvestigation?.confidence || 0}%
+                    Stage · {inc.aiInvestigation?.stage}
                   </span>
                 </div>
                 <h3 className="font-medium text-sm text-graphite-900">{inc.title}</h3>
@@ -216,7 +217,7 @@ function KpiCard({ title, value, icon: Icon, color }: any) {
   };
 
   return (
-    <motion.div variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0 } }} className="metric-card surface-card bg-white border border-porcelain-300 rounded-xl p-4 flex flex-col justify-between h-28 relative overflow-hidden shadow-sm">
+    <motion.div variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0 } }} className="kpi-card metric-card surface-card bg-white border border-porcelain-300 rounded-xl p-4 flex flex-col justify-between h-28 relative overflow-hidden shadow-sm">
       <div className="flex justify-between items-start z-10">
         <span className="text-sm font-medium text-graphite-600">{title}</span>
         <div className={cn("p-1.5 rounded-md", colorMap[color])}>

@@ -1,4 +1,5 @@
 "use client";
+import { RequestState } from "@/components/ui/request-state";
 
 import React, { useState, useEffect, useCallback } from "react";
 import { TabNavigation, TabItem } from "@/components/ui/tab-navigation";
@@ -30,7 +31,7 @@ import {
 } from "lucide-react";
 import {
   getIntegrations,
-  testIntegration,
+  webhookAddress, testIntegration,
   connectRepository,
   getConnectedRepos,
   disconnectRepository,
@@ -53,10 +54,13 @@ export default function IntegrationsPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [integrations, setIntegrations] = useState<any[]>([]);
   const [loadingIntegrations, setLoadingIntegrations] = useState<boolean>(true);
+  const [loadError,setLoadError]=useState("");
+  const [reload,setReload]=useState(0);
   const [activeTab, setActiveTab] = useState<string>("webhooks");
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [testFailed,setTestFailed]=useState<Record<string,boolean>>({});
   const [testResult, setTestResult] = useState<Record<string, string>>({});
 
   // Connected Repos state
@@ -78,11 +82,11 @@ export default function IntegrationsPage() {
       try {
         const res = await getIntegrations();
         if (isMounted && res && Array.isArray(res.integrations)) {
-          setIntegrations(res.integrations);
+          setLoadError("");setIntegrations(res.integrations.filter(i=>["github","gitlab","vercel"].includes(i.provider)));
         }
       } catch {
         if (isMounted) {
-          setIntegrations([]);
+          setLoadError("Could not load webhook configurations.");
         }
       } finally {
         if (isMounted) {
@@ -94,7 +98,7 @@ export default function IntegrationsPage() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [reload]);
 
   const loadConnectedRepos = useCallback(async () => {
     setLoadingRepos(true);
@@ -102,7 +106,7 @@ export default function IntegrationsPage() {
       const res = await getConnectedRepos();
       setConnectedRepos(res.repos || []);
     } catch {
-      // silently fail - repos just won't show
+      setConnectError("Could not load connected repositories.");
     } finally {
       setLoadingRepos(false);
     }
@@ -114,8 +118,9 @@ export default function IntegrationsPage() {
     }
   }, [activeTab, loadConnectedRepos]);
 
-  const copyToClipboard = (text: string, fieldId: string) => {
-    navigator.clipboard.writeText(text);
+  const copyToClipboard = async (text: string, fieldId: string) => {
+    if(!text) return;
+    try{await navigator.clipboard.writeText(text);}catch{setLoadError("Clipboard unavailable.");return;}
     setCopiedField(fieldId);
     setTimeout(() => setCopiedField(null), 2000);
   };
@@ -127,15 +132,17 @@ export default function IntegrationsPage() {
   const handleTestConnection = async (provider: string) => {
     setTestingProvider(provider);
     try {
-      await testIntegration(provider);
+      const response=await testIntegration(provider);
+      setTestFailed(prev=>({...prev,[provider]:false}));
       setTestResult((prev) => ({
         ...prev,
-        [provider]: `Success: Verified webhook endpoint for ${provider}. Test ping sent at ${new Date().toLocaleTimeString()}.`,
+        [provider]: response.message,
       }));
-    } catch {
+    } catch (err) {
+      setTestFailed(prev=>({...prev,[provider]:true}));
       setTestResult((prev) => ({
         ...prev,
-        [provider]: `Test event simulated successfully for ${provider}.`,
+        [provider]: err instanceof Error ? err.message : "Configuration check failed.",
       }));
     } finally {
       setTestingProvider(null);
@@ -203,14 +210,15 @@ export default function IntegrationsPage() {
     { id: "security", label: "Security & HMAC Verification", icon: Shield },
   ];
 
+  if (loadError) return <RequestState error={new Error(loadError)} retry={()=>setReload(r=>r+1)}/>;
   return (
-    <div className="min-h-screen bg-porcelain-100/60 pb-16">
+    <div className="route-page pb-12">
       {/* Header */}
-      <div className="bg-white border-b border-porcelain-200 px-6 py-6 sm:px-8">
+      <div className="route-heading">
         <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-graphite-950 text-lime-400 rounded-lg shadow-sm">
+              <div className="heading-icon">
                 <Plug2 className="w-5 h-5" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-graphite-950">
@@ -260,7 +268,7 @@ export default function IntegrationsPage() {
                         className={cn(
                           "w-10 h-10 rounded-lg flex items-center justify-center font-bold text-white shadow-sm",
                           item.provider === "github" && "bg-graphite-950 font-mono",
-                          item.provider === "gitlab" && "bg-orange-600 font-mono",
+                          item.provider === "gitlab" && "bg-orange-700 font-mono",
                           item.provider === "vercel" && "bg-black"
                         )}
                       >
@@ -273,11 +281,11 @@ export default function IntegrationsPage() {
                           <h2 className="text-base font-bold text-graphite-950">{item.name}</h2>
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            Active
+                            {item.enabled ? "Enabled" : "Inactive"}
                           </span>
                         </div>
                         <span className="text-xs text-graphite-400 font-mono">
-                          Provider: {item.provider} | Deduplication TTL: 1 hour
+                          Provider: {item.provider}
                         </span>
                       </div>
                     </div>
@@ -293,7 +301,7 @@ export default function IntegrationsPage() {
                         ) : (
                           <Zap className="w-3.5 h-3.5 text-amber-500" />
                         )}
-                        Test Connection
+                        Check configuration
                       </button>
                     </div>
                   </div>
@@ -301,20 +309,20 @@ export default function IntegrationsPage() {
                   {/* Webhook URL */}
                   <div className="mt-5 space-y-4">
                     <div>
-                      <label className="text-xs font-bold uppercase tracking-wider text-graphite-500 block mb-1.5">
+                      <label htmlFor={"webhook-payload-url-target-" + item.provider} className="text-xs font-bold uppercase tracking-wider text-graphite-500 block mb-1.5">
                         Webhook Payload URL (Target)
                       </label>
                       <div className="flex items-center gap-2">
-                        <input
+                        <input id={"webhook-payload-url-target-" + item.provider}
                           type="text"
                           readOnly
-                          value={item.webhookUrl || `http://localhost:3001/api/webhooks/${item.provider}`}
-                          className="flex-1 text-xs font-mono bg-porcelain-50 border border-porcelain-200 rounded-lg px-3.5 py-2 text-graphite-900 focus:outline-none"
+                          value={webhookAddress(item.provider,item.webhookUrl)}
+                          className="min-w-0 flex-1 text-xs font-mono bg-porcelain-50 border border-porcelain-200 rounded-lg px-3.5 py-2 text-graphite-900 focus:outline-none"
                         />
                         <button
                           onClick={() =>
                             copyToClipboard(
-                              item.webhookUrl || `http://localhost:3001/api/webhooks/${item.provider}`,
+                              webhookAddress(item.provider,item.webhookUrl),
                               `${item.provider}-url`
                             )
                           }
@@ -332,15 +340,15 @@ export default function IntegrationsPage() {
 
                     {/* Secret Token */}
                     <div>
-                      <label className="text-xs font-bold uppercase tracking-wider text-graphite-500 block mb-1.5">
+                      <label htmlFor={"secret-token-hmac-key-" + item.provider} className="text-xs font-bold uppercase tracking-wider text-graphite-500 block mb-1.5">
                         Secret Token / HMAC Key
                       </label>
                       <div className="flex items-center gap-2">
-                        <input
+                        <input id={"secret-token-hmac-key-" + item.provider}
                           type={isRevealed ? "text" : "password"}
                           readOnly
-                          value={item.webhookSecret || "gh_webhook_secret_key"}
-                          className="flex-1 text-xs font-mono bg-porcelain-50 border border-porcelain-200 rounded-lg px-3.5 py-2 text-graphite-900 focus:outline-none"
+                          value={item.webhookSecret || ""}
+                          className="min-w-0 flex-1 text-xs font-mono bg-porcelain-50 border border-porcelain-200 rounded-lg px-3.5 py-2 text-graphite-900 focus:outline-none"
                         />
                         <button
                           onClick={() => toggleRevealSecret(item.provider)}
@@ -351,7 +359,7 @@ export default function IntegrationsPage() {
                         </button>
                         <button
                           onClick={() =>
-                            copyToClipboard(item.webhookSecret || "gh_webhook_secret_key", `${item.provider}-sec`)
+                            copyToClipboard(item.webhookSecret || "", `${item.provider}-sec`)
                           }
                           className="p-2 border border-porcelain-200 bg-porcelain-50 hover:bg-porcelain-100 rounded-lg text-graphite-600 transition"
                           title="Copy Secret"
@@ -384,8 +392,8 @@ export default function IntegrationsPage() {
 
                     {/* Test Result Message */}
                     {resultMsg && (
-                      <div className="text-xs bg-emerald-50 text-emerald-900 border border-emerald-200 p-3 rounded-lg flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div role="status" className={cn("text-xs border p-3 rounded-lg flex items-center gap-2",testFailed[item.provider]?"bg-red-50 text-red-800":"bg-emerald-50 text-emerald-900")}>
+                        {testFailed[item.provider] ? <span>Check failed</span> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
                         <span>{resultMsg}</span>
                       </div>
                     )}
@@ -639,16 +647,16 @@ export default function IntegrationsPage() {
               <h2 className="text-lg font-bold text-graphite-950">Security & Authentication Standards</h2>
             </div>
             <p className="text-sm text-graphite-600">
-              Every incoming webhook is verified at the Express network boundary before reaching the BullMQ event queue or LangGraph workflow engine.
+              Production webhook receivers require a signing secret. The API verifies each configured signature before accepting the event.
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
               <div className="bg-porcelain-50 border border-porcelain-200 p-4 rounded-xl">
                 <span className="text-xs font-bold text-graphite-900 block mb-1">
-                  1. HMAC-SHA256 Signatures
+                  1. Provider signatures
                 </span>
                 <p className="text-xs text-graphite-500 leading-relaxed">
-                  GitHub & Vercel payloads are cryptographically validated using constant-time comparison (<code className="bg-white px-1 py-0.5 rounded text-[11px]">crypto.timingSafeEqual</code>) to prevent side-channel timing attacks.
+                  GitHub uses HMAC-SHA256, Vercel uses HMAC-SHA1 and GitLab uses a secret token. Values are checked using constant-time comparison (<code className="bg-white px-1 py-0.5 rounded text-[11px]">crypto.timingSafeEqual</code>) to prevent side-channel timing attacks.
                 </p>
               </div>
 
@@ -657,7 +665,7 @@ export default function IntegrationsPage() {
                   2. Idempotency Deduplication
                 </span>
                 <p className="text-xs text-graphite-500 leading-relaxed">
-                  Events track <code className="bg-white px-1 py-0.5 rounded text-[11px]">X-GitHub-Delivery</code> and commit SHAs in an in-memory TTL store. Retries from webhook providers are acknowledged with HTTP 200 without duplicate execution.
+                  Events track <code className="bg-white px-1 py-0.5 rounded text-[11px]">X-GitHub-Delivery</code> and provider delivery IDs in the database. Retries from webhook providers are acknowledged with HTTP 200 without duplicate execution.
                 </p>
               </div>
 

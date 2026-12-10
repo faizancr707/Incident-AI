@@ -13,10 +13,11 @@ const logger_1 = require("../lib/logger");
 let sdk = null;
 function setupTelemetry() {
     try {
-        const prometheusExporter = new exporter_prometheus_1.PrometheusExporter({ port: 9464 });
+        const port = Number(process.env.OTEL_EXPORTER_PROMETHEUS_PORT || 9464);
+        const prometheusExporter = new exporter_prometheus_1.PrometheusExporter({ port });
         sdk = new sdk_node_1.NodeSDK({
             resource: new resources_1.Resource({
-                [semantic_conventions_1.ATTR_SERVICE_NAME]: "incident-investigator-api",
+                [semantic_conventions_1.ATTR_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME || "incident-investigator-api",
                 [semantic_conventions_1.ATTR_SERVICE_VERSION]: "1.0.0",
             }),
             metricReader: prometheusExporter,
@@ -27,7 +28,7 @@ function setupTelemetry() {
             ],
         });
         sdk.start();
-        logger_1.logger.info("OpenTelemetry SDK initialized", { metricsPort: 9464 });
+        logger_1.logger.info("OpenTelemetry SDK initialized", { metricsPort: port });
     }
     catch (error) {
         logger_1.logger.error("Failed to initialize OpenTelemetry", { error });

@@ -1,4 +1,5 @@
 "use client";
+import { RequestState } from "@/components/ui/request-state";
 
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
@@ -84,6 +85,7 @@ export default function WorkflowsPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [loadError,setLoadError]=useState("");
   const [refreshKey, setRefreshKey] = useState<number>(0);
 
   useEffect(() => {
@@ -92,10 +94,11 @@ export default function WorkflowsPage() {
       setLoading(true);
       try {
         const [wfRes, statsRes] = await Promise.all([
-          getWorkflows().catch(() => null),
-          getWorkflowStats().catch(() => null),
+          getWorkflows(),
+          getWorkflowStats(),
         ]);
         if (isMounted) {
+          setLoadError("");
           if (wfRes && Array.isArray(wfRes.workflows)) {
             setWorkflows(wfRes.workflows);
           } else {
@@ -109,8 +112,7 @@ export default function WorkflowsPage() {
         }
       } catch {
         if (isMounted) {
-          setWorkflows([]);
-          setStats(INITIAL_STATS);
+          setLoadError("Could not load workflows.");
         }
       } finally {
         if (isMounted) {
@@ -145,7 +147,7 @@ export default function WorkflowsPage() {
         const repo = wf.triggerEvent.repository?.fullName?.toLowerCase() || "";
         const ref = wf.triggerEvent.ref?.toLowerCase() || "";
         const id = wf.id.toLowerCase();
-        if (!repo.includes(query) && !ref.includes(query) && !id.includes(query)) {
+        if (!repo.includes(query) && !ref.includes(query) && !id.includes(query) && !wf.triggerEvent.commitSha?.toLowerCase().includes(query)) {
           return false;
         }
       }
@@ -234,18 +236,19 @@ export default function WorkflowsPage() {
     }
   };
 
+  if (loadError) return <RequestState error={new Error(loadError)} retry={()=>setRefreshKey(k=>k+1)}/>;
   return (
-    <div className="min-h-screen bg-porcelain-100/60 pb-16">
+    <div className="route-page pb-12">
       {/* Top Header */}
-      <div className="bg-white border-b border-porcelain-200 px-6 py-6 sm:px-8">
+      <div className="route-heading">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-graphite-950 text-lime-400 rounded-lg shadow-sm">
+              <div className="heading-icon">
                 <GitBranch className="w-5 h-5" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-graphite-950">
-                LangGraph AI Workflow Engine
+                Workflow executions
               </h1>
             </div>
             <p className="text-sm text-graphite-500 mt-1">
@@ -262,7 +265,7 @@ export default function WorkflowsPage() {
             </button>
             <Link
               href="/integrations"
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-lime-400 hover:bg-lime-500 text-graphite-950 font-semibold rounded-lg shadow-sm transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-signal-600 hover:bg-signal-700 text-white font-semibold rounded-lg shadow-sm transition-colors"
             >
               <Zap className="w-4 h-4" />
               Configure Webhooks
@@ -313,6 +316,7 @@ export default function WorkflowsPage() {
             <Search className="w-4 h-4 text-graphite-400 absolute left-3.5 top-3" />
             <input
               type="text"
+              aria-label="Search workflow executions"
               placeholder="Search by repository, branch, commit SHA, or execution ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -325,6 +329,7 @@ export default function WorkflowsPage() {
               <Filter className="w-4 h-4 text-graphite-400" />
               <span>Status:</span>
               <select
+                aria-label="Filter workflows by status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="text-sm bg-porcelain-50 border border-porcelain-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-graphite-900 text-graphite-800"

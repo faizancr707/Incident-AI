@@ -11,11 +11,12 @@ let sdk: NodeSDK | null = null;
 
 export function setupTelemetry(): void {
   try {
-    const prometheusExporter = new PrometheusExporter({ port: 9464 });
+    const port=Number(process.env.OTEL_EXPORTER_PROMETHEUS_PORT || 9464);
+    const prometheusExporter = new PrometheusExporter({ port });
 
     sdk = new NodeSDK({
       resource: new Resource({
-        [ATTR_SERVICE_NAME]: "incident-investigator-api",
+        [ATTR_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME || "incident-investigator-api",
         [ATTR_SERVICE_VERSION]: "1.0.0",
       }),
       metricReader: prometheusExporter,
@@ -27,7 +28,7 @@ export function setupTelemetry(): void {
     });
 
     sdk.start();
-    logger.info("OpenTelemetry SDK initialized", { metricsPort: 9464 });
+    logger.info("OpenTelemetry SDK initialized", { metricsPort: port });
   } catch (error) {
     logger.error("Failed to initialize OpenTelemetry", { error });
   }

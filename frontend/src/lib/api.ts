@@ -4,9 +4,15 @@ import {
   ServiceHealth, IncidentReport,
 } from "./types";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 /* ── Helpers ──────────────────────────────────────────── */
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 function getAuthHeaders(): HeadersInit {
   if (typeof window === "undefined") return {};
@@ -15,7 +21,7 @@ function getAuthHeaders(): HeadersInit {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function apiFetch<T = any>(path: string, options?: RequestInit): Promise<T> {
+export async function apiFetch<T = any>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
@@ -26,9 +32,14 @@ async function apiFetch<T = any>(path: string, options?: RequestInit): Promise<T
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `Request failed: ${res.status}`);
+    throw new ApiError(res.status, body.error || `Request failed: ${res.status}`);
   }
   return res.json() as Promise<T>;
+}
+
+export function webhookAddress(provider:string, path?:string) {
+  const base=new URL(API_BASE,typeof window!=="undefined"?window.location.origin:"http://localhost");
+  return new URL(path || base.pathname.replace(/\/$/,"")+"/webhooks/"+provider,base).href;
 }
 
 /* ── Auth ─────────────────────────────────────────────── */
@@ -72,8 +83,15 @@ export async function getMe(): Promise<{ user: AuthUser }> {
 /* ── Incidents ────────────────────────────────────────── */
 
 export async function getIncidents(): Promise<Incident[]> {
-  const data = await apiFetch<{ incidents: Incident[]; total: number }>("/incidents");
-  return data.incidents || [];
+  const incidents:Incident[]=[];
+  let total=0;
+  do {
+    const page=await apiFetch<{incidents:Incident[];total:number}>(`/incidents?limit=100&offset=${incidents.length}`);
+    incidents.push(...page.incidents);
+    total=page.total;
+    if(!page.incidents.length) break;
+  } while(incidents.length<total);
+  return [...new Map(incidents.map(i=>[i.id,i])).values()];
 }
 
 export async function getIncident(id: string): Promise<Incident> {
@@ -117,15 +135,15 @@ export async function updateIncident(
 
 export async function getLogs(params?: { service?: string; level?: string; search?: string }): Promise<LogEntry[]> {
   const qs = params ? "?" + new URLSearchParams(params as Record<string, string>).toString() : "";
-  return apiFetch<LogEntry[]>(`/logs${qs}`);
+  return (await apiFetch<{logs:LogEntry[]}>(`/logs${qs}`)).logs;
 }
 
 export async function getMetrics(): Promise<MetricSeries[]> {
-  return apiFetch<MetricSeries[]>("/metrics");
+  return (await apiFetch<{metrics:MetricSeries[]}>("/metrics")).metrics;
 }
 
 export async function getTraces(): Promise<TraceSpan[]> {
-  return apiFetch<TraceSpan[]>("/traces");
+  return (await apiFetch<{traces:TraceSpan[]}>("/traces")).traces;
 }
 
 export async function getServices(): Promise<ServiceHealth[]> {
@@ -206,19 +224,19 @@ export async function startLiveInvestigation(incidentId: string): Promise<any> {
 /* ── Intelligence ─────────────────────────────────────── */
 
 export async function getDeployments(): Promise<Deployment[]> {
-  return apiFetch<Deployment[]>("/deployments");
+  return (await apiFetch<{deployments:Deployment[]}>("/deployments")).deployments;
 }
 
 export async function getAgents(): Promise<AIAgent[]> {
-  return apiFetch<AIAgent[]>("/agents");
+  return (await apiFetch<{agents:AIAgent[]}>("/agents")).agents;
 }
 
 export async function getEvaluations(): Promise<EvaluationMetric[]> {
-  return apiFetch<EvaluationMetric[]>("/evaluations");
+  return (await apiFetch<{evaluations:EvaluationMetric[]}>("/evaluations")).evaluations;
 }
 
 export async function getKnowledgeEntries(): Promise<KnowledgeEntry[]> {
-  return apiFetch<KnowledgeEntry[]>("/knowledge");
+  return (await apiFetch<{knowledge:KnowledgeEntry[]}>("/knowledge")).knowledge;
 }
 
 /* ── Workflows & Integrations ────────────────────────── */

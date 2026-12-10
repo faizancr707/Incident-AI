@@ -27,7 +27,7 @@ export function TabNavigation({
   return (
     <div
       className={cn(
-        "border-b border-porcelain-200 bg-white px-4 md:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto scrollbar-none shrink-0",
+        "workspace-tabs border-b border-porcelain-200 bg-white px-4 md:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto scrollbar-none shrink-0",
         className
       )}
     >
@@ -38,11 +38,12 @@ export function TabNavigation({
         return (
           <button
             key={tab.id}
+            aria-pressed={isActive}
             onClick={() => onChange(tab.id)}
             className={cn(
               "relative flex items-center gap-2.5 px-4 py-3.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 group select-none",
               isActive
-                ? "text-graphite-950"
+                ? "text-signal-700"
                 : "text-graphite-500 hover:text-graphite-800 hover:bg-porcelain-50/60 font-medium"
             )}
           >
@@ -50,7 +51,7 @@ export function TabNavigation({
               className={cn(
                 "w-4 h-4 shrink-0 transition-colors",
                 isActive
-                  ? "text-graphite-950"
+                  ? "text-signal-700"
                   : "text-graphite-400 group-hover:text-graphite-600"
               )}
             />
@@ -75,7 +76,7 @@ export function TabNavigation({
             {isActive && (
               <motion.div
                 layoutId="activeTabIndicator"
-                className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-graphite-950 rounded-t-sm z-10"
+                className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-signal-600 rounded-t-sm z-10"
                 transition={{ type: "spring", stiffness: 500, damping: 35 }}
               />
             )}

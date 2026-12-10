@@ -2,7 +2,10 @@ import { logger } from "../lib/logger";
 import { StateGraph, START, END, Annotation } from "@langchain/langgraph";
 import { v4 as uuidv4 } from "uuid";
 import { workflowStore } from "../workflows/store";
-import { db, isMockDB } from "../db";
+import { readRecord, saveRecord, pool } from "../db";
+import { findIncident, modifyIncident } from "../db/incidents";
+import { readInvestigationHistory } from "../db/history";
+import { observations } from "../db/observability";
 
 /**
  * AI Agent System — LangGraph-based investigation workflow
@@ -70,7 +73,7 @@ interface EvidenceItem {
   type: string;
   title: string;
   description: string;
-  confidence: number;
+  confidence?: number;
   source: string;
   timestamp: Date;
   data: Record<string, unknown>;
@@ -79,14 +82,14 @@ interface EvidenceItem {
 interface Hypothesis {
   id: string;
   summary: string;
-  confidence: number;
+  confidence?: number;
   supportingEvidence: string[];
   contradictingEvidence: string[];
 }
 
 interface RootCause {
   summary: string;
-  confidence: number;
+  confidence?: number;
   evidence: string[];
   recommendation: string;
   contributingFactors: string[];
@@ -280,14 +283,17 @@ const InvestigationAnnotation = Annotation.Root({
   })
 });
 
-function getRealIncident(incidentId: string) {
-  return db?.data?.incidents?.find((i: any) => i.id === incidentId);
+async function signals(kind:string,id:string){
+  const incident=await findIncident(id);
+  const from=Date.parse(incident.startedAt)-3600000;
+  const until=incident.resolvedAt ? Date.parse(incident.resolvedAt) : Date.now();
+  return (await observations(kind)).filter(row=>row.service===incident.service && (!row.environment || row.environment===incident.environment)
+    && Date.parse(row.timestamp)>=from && Date.parse(row.timestamp)<=until);
 }
-
 // Live Investigation Nodes
 async function detectNode(state: typeof InvestigationAnnotation.State) {
   logger.info(`Running detectNode for ${state.incidentId}`);
-  const incident = getRealIncident(state.incidentId);
+  const incident = await findIncident(state.incidentId);
   const serviceName = incident?.service || "monitored-service";
   const severity = incident?.severity || "critical";
   const title = incident?.title || "Incident detected";
@@ -305,7 +311,7 @@ async function detectNode(state: typeof InvestigationAnnotation.State) {
       type: "alert",
       title: `${severity.toUpperCase()} Alert: ${serviceName}`,
       description: incident?.impact || `Production alert triggered for ${serviceName}`,
-      confidence: 0.95,
+
       source: "Incident Dispatcher",
       timestamp: new Date(),
       data: { service: serviceName, severity, environment: incident?.environment || "production" }
@@ -315,71 +321,63 @@ async function detectNode(state: typeof InvestigationAnnotation.State) {
 
 async function collectLogsNode(state: typeof InvestigationAnnotation.State) {
   logger.info(`Running collectLogsNode for ${state.incidentId}`);
-  const incident = getRealIncident(state.incidentId);
+  const incident = await findIncident(state.incidentId);
   const serviceName = incident?.service;
-  const logs = (db?.data?.logs || []).filter((l: any) => !serviceName || l.service === serviceName);
+  const logs=await signals("logs",state.incidentId);
 
   const findings = logs.length > 0
-    ? [`Analyzed ${logs.length} log events for ${serviceName || "system"}. Found ${logs.filter((l: any) => l.level === "error").length} error records.`]
+    ? [`Analyzed ${logs.length} log events for ${serviceName || "system"}. Found ${logs.filter((l: any) => String(l.level).toUpperCase() === "ERROR").length} error records.`]
     : [`No ingested log streams found for ${serviceName || "service"}. Connect logging integration or OpenTelemetry collector to correlate runtime logs.`];
 
   return {
     currentStep: "analyze_traces",
+    evidence: logs.map(row=>({id:row.id,type:"log",title:row.message,description:row.message,timestamp:row.timestamp,source:row.service,data:row})),
     steps: [{ id: "collect_logs", agent: "log-analyst", status: "completed", findings }]
   };
 }
 
 async function analyzeTracesNode(state: typeof InvestigationAnnotation.State) {
   logger.info(`Running analyzeTracesNode for ${state.incidentId}`);
-  const incident = getRealIncident(state.incidentId);
+  const incident = await findIncident(state.incidentId);
   const serviceName = incident?.service;
-  const traces = (db?.data?.traces || []).filter((t: any) => !serviceName || t.service === serviceName);
+  const traces=await signals("traces",state.incidentId);
 
   const findings = traces.length > 0
-    ? [`Evaluated ${traces.length} distributed trace spans for ${serviceName}. Found high latency in service call tree.`]
+    ? [`Evaluated ${traces.length} distributed trace spans for ${serviceName}. ${traces.filter(t=>t.status==="error" || t.status==="timeout").length} spans reported errors or timeouts.`]
     : [`No distributed trace spans received for ${serviceName || "service"}. Verify OpenTelemetry tracing instrumentation.`];
 
   return {
     currentStep: "inspect_deployment",
+    evidence: traces.map(row=>({id:row.id,type:"trace",title:row.operation,description:row.status,timestamp:row.timestamp,source:row.service,data:row})),
     steps: [{ id: "analyze_traces", agent: "trace-analyst", status: "completed", findings }]
   };
 }
 
 async function inspectDeploymentNode(state: typeof InvestigationAnnotation.State) {
   logger.info(`Running inspectDeploymentNode for ${state.incidentId}`);
-  const integration = workflowStore.getIntegration("integration-github");
-  const connectedRepos = (integration?.metadata?.connectedRepos as any[]) || [];
-
-  const findings: string[] = [];
-  const evidence: EvidenceItem[] = [];
-
-  if (connectedRepos.length > 0) {
-    const primaryRepo = connectedRepos[0];
-    findings.push(
-      `Correlated incident context with verified repository: ${primaryRepo.fullName} (${primaryRepo.private ? "private" : "public"}, default branch: ${primaryRepo.defaultBranch})`
-    );
-    evidence.push({
-      id: uuidv4(),
-      type: "git_repository",
-      title: `Connected Repository: ${primaryRepo.fullName}`,
-      description: `Target repository ${primaryRepo.url} verified via GitHub API (default branch: ${primaryRepo.defaultBranch})`,
-      confidence: 0.9,
-      source: "GitHub Integration",
-      timestamp: new Date(),
-      data: {
-        repoFullName: primaryRepo.fullName,
-        repoUrl: primaryRepo.url,
-        defaultBranch: primaryRepo.defaultBranch,
-        isPrivate: primaryRepo.private,
-        hasToken: primaryRepo.hasToken,
-      },
-    });
-  } else {
-    findings.push(
-      "No GitHub repositories connected. Link a repository in Integrations to enable automated code change correlation."
-    );
+  const incident = await findIncident(state.incidentId);
+  const deployments = await signals("deployments", state.incidentId);
+  const from = Date.parse(incident.startedAt) - 3600000;
+  const until = incident.resolvedAt ? Date.parse(incident.resolvedAt) : Date.now();
+  const evidence: EvidenceItem[] = deployments.map(row => ({
+    id: row.id, type:"deployment",title:row.version,description:row.message || row.status,
+    source:row.service,timestamp:new Date(row.timestamp),data:row
+  }));
+  for (const run of await workflowStore.getAll()) {
+    const event=run.triggerEvent;
+    const when=new Date(event.timestamp).getTime();
+    const sameService=[event.repository.name,event.repository.fullName].some(name=>name?.toLowerCase()===incident.service.toLowerCase());
+    if (!sameService || when<from || when>until) continue;
+    if (event.pullRequest || (event.deployment && event.deployment.environment===incident.environment)) {
+      const change=event.pullRequest || event.deployment!;
+      evidence.push({id:run.id,type:event.pullRequest?"code_change":"deployment",
+        title:event.pullRequest?.title || `Deployment ${event.deployment?.id}`,
+        description:`Provider event from ${event.repository.fullName}`,source:event.provider,timestamp:new Date(event.timestamp),
+        data:{...change,workflowId:run.id,commit:event.commitSha}});
+    }
   }
-
+  const findings = evidence.length ? [`Found ${evidence.length} deployment or code change records in the investigation window.`]
+    : ["No matching deployment or code change records in the investigation window."];
   return {
     currentStep: "analyze_database",
     steps: [{ id: "inspect_deployment", agent: "github-analyst", status: "completed", findings }],
@@ -389,11 +387,8 @@ async function inspectDeploymentNode(state: typeof InvestigationAnnotation.State
 
 async function analyzeDatabaseNode(state: typeof InvestigationAnnotation.State) {
   logger.info(`Running analyzeDatabaseNode for ${state.incidentId}`);
-  const incident = getRealIncident(state.incidentId);
-  const dbStatus = isMockDB ? "In-memory LiveStore" : "PostgreSQL Database";
-  const findings = [
-    `Database status: ${dbStatus}. Checked active transactions and query performance for ${incident?.service || "monitored services"}.`
-  ];
+  const incident = await findIncident(state.incidentId);
+  const findings = [`Incident records use ${pool ? "PostgreSQL" : "SQLite"}. Database query samples are unavailable for ${incident.service}.`];
   return {
     currentStep: "search_knowledge",
     steps: [{ id: "analyze_database", agent: "database-analyst", status: "completed", findings }]
@@ -402,8 +397,8 @@ async function analyzeDatabaseNode(state: typeof InvestigationAnnotation.State) 
 
 async function searchKnowledgeNode(state: typeof InvestigationAnnotation.State) {
   logger.info(`Running searchKnowledgeNode for ${state.incidentId}`);
-  const incident = getRealIncident(state.incidentId);
-  const runbooks = (db?.data?.knowledge || []).filter((k: any) => k.service === incident?.service);
+  const incident = await findIncident(state.incidentId);
+  const runbooks = (await observations("knowledge")).filter((k: any) => k.service === incident?.service || k.tags?.includes(incident?.service));
   const findings = runbooks.length > 0
     ? [`Matched ${runbooks.length} organization runbooks for ${incident?.service}.`]
     : [`No internal runbooks matched for ${incident?.service || "service"}.`];
@@ -415,7 +410,7 @@ async function searchKnowledgeNode(state: typeof InvestigationAnnotation.State) 
 
 async function synthesizeNode(state: typeof InvestigationAnnotation.State) {
   logger.info(`Running synthesizeNode for ${state.incidentId}`);
-  const incident = getRealIncident(state.incidentId);
+  const incident = await findIncident(state.incidentId);
   const title = incident?.title || "Production Incident";
   const service = incident?.service || "monitored service";
   const impact = incident?.impact || "Service degradation reported";
@@ -425,16 +420,10 @@ async function synthesizeNode(state: typeof InvestigationAnnotation.State) {
     currentStep: "report",
     steps: [{ id: "synthesize", agent: "root-cause-analyst", status: "completed", findings: [`Synthesized investigation findings for ${incident?.id || state.incidentId}`] }],
     rootCause: {
-      summary: `${severity.toUpperCase()} impact on ${service}: ${title}. ${impact}`,
-      confidence: 0.88,
-      evidence: [
-        `Incident Reported: ${title}`,
-        `Service Target: ${service}`,
-        `Severity Level: ${severity}`,
-        `Environment: ${incident?.environment || "production"}`
-      ],
-      recommendation: `Inspect ${service} deployment metrics, evaluate recent configuration changes, and check upstream error rates.`,
-      contributingFactors: [`Impact reported: ${impact}`]
+      summary: `The incident report identifies ${service} as affected. A root cause has not been confirmed.`,
+      evidence: state.evidence.map(item=>item.id),
+      recommendation: `Compare the recorded evidence with deployment and dependency changes for ${service}.`,
+      contributingFactors: []
     }
   };
 }
@@ -470,13 +459,15 @@ export function createInvestigationWorkflow() {
   return workflow.compile();
 }
 
-const investigations = new Map<string, typeof InvestigationAnnotation.State>();
+const running = new Set<string>();
 
-export function getInvestigationState(incidentId: string) {
-  return investigations.get(incidentId) || null;
+export async function getInvestigationState(incidentId: string):Promise<typeof InvestigationAnnotation.State | null> {
+  return await readRecord<typeof InvestigationAnnotation.State>("investigations",incidentId) || await readInvestigationHistory(incidentId) as typeof InvestigationAnnotation.State | null;
 }
 
-export function executeInvestigation(incidentId: string) {
+export async function executeInvestigation(incidentId: string) {
+  if(running.has(incidentId)) return getInvestigationState(incidentId);
+  running.add(incidentId);
   const workflow = createInvestigationWorkflow();
   
   const initialState: typeof InvestigationAnnotation.State = {
@@ -499,13 +490,17 @@ export function executeInvestigation(incidentId: string) {
     metadata: { startedAt: new Date(), incidentId },
   };
 
-  investigations.set(incidentId, initialState);
+  try {
+    await saveRecord("investigations",incidentId,initialState);
+    const incident=await findIncident(incidentId);
+    await modifyIncident(incidentId,{...(incident.status==="detected"?{status:"investigating"}:{}),aiInvestigation:{stage:"detect",progress:0,active:true}});
+  } catch(error) {running.delete(incidentId);throw error;}
   
   (async () => {
     try {
       const stream = await workflow.stream(initialState);
       for await (const stateUpdate of stream) {
-        const currentState = investigations.get(incidentId);
+        const currentState = await getInvestigationState(incidentId);
         if (currentState) {
           const nodeName = Object.keys(stateUpdate)[0];
           const update = stateUpdate[nodeName];
@@ -513,24 +508,27 @@ export function executeInvestigation(incidentId: string) {
           let mergedSteps = [...currentState.steps];
           if (update.steps) {
             for (const u of update.steps) {
+              u.completedAt = new Date();
               const idx = mergedSteps.findIndex((s) => s.id === u.id);
               if (idx !== -1) mergedSteps[idx] = { ...mergedSteps[idx], ...u };
               else mergedSteps.push(u);
             }
           }
 
-          investigations.set(incidentId, {
+          await saveRecord("investigations",incidentId, {
             ...currentState,
             ...update,
             steps: mergedSteps,
             evidence: currentState.evidence.concat(update.evidence || []),
             agentMessages: currentState.agentMessages.concat(update.agentMessages || [])
           });
+          await modifyIncident(incidentId,{aiInvestigation:{active:update.currentStep!=="completed",stage:update.currentStep,progress:Math.round(100*mergedSteps.filter(s=>s.status==="completed").length/mergedSteps.length)}});
         }
       }
     } catch (error) {
       logger.error(`Error executing investigation ${incidentId}`, { error });
-    }
+      await modifyIncident(incidentId,{aiInvestigation:{active:false,stage:"failed",progress:0}});
+    } finally {running.delete(incidentId);}
   })();
   
   return initialState;

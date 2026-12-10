@@ -4,11 +4,11 @@ import { cn } from "@/lib/utils"
 import { Loader2 } from "lucide-react"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-lime-500 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-signal-500 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        primary: "bg-lime-500 text-graphite-950 shadow hover:bg-lime-600",
+        primary: "bg-signal-600 text-white shadow-sm hover:bg-signal-700",
         secondary: "bg-porcelain-200 text-graphite-900 shadow-sm hover:bg-porcelain-300",
         destructive: "bg-red-500 text-white shadow-sm hover:bg-red-600",
         outline: "border border-porcelain-300 bg-transparent hover:bg-porcelain-100 text-graphite-900",

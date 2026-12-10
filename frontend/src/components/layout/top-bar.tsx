@@ -1,27 +1,13 @@
 "use client";
+import { usePathname } from "next/navigation";
+import Link from "next/link";
+import { ChevronRight, Menu, PanelsTopLeft, Settings2 } from "lucide-react";
 
-import React from "react";
-import { Menu, Bell } from "lucide-react";
-
-interface TopBarProps {
-  onMenuClick: () => void;
-}
-
-export default function TopBar({ onMenuClick }: TopBarProps) {
-  return (
-    <header className="h-14 bg-white border-b border-porcelain-200 flex items-center justify-between px-4 lg:hidden sticky top-0 z-30">
-      <div className="flex items-center gap-3">
-        <button 
-          onClick={onMenuClick}
-          className="p-2 -ml-2 text-graphite-500 hover:text-graphite-900 rounded-lg transition-colors lg:hidden"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
-        <span className="font-bold text-graphite-900">Incident AI</span>
-      </div>
-      <button className="p-2 -mr-2 text-graphite-500 hover:text-graphite-900 rounded-lg">
-        <Bell className="w-5 h-5" />
-      </button>
-    </header>
-  );
+export default function TopBar({ onMenuClick, open }: { onMenuClick: () => void; open: boolean }) {
+  const [, section, detail] = usePathname().split("/");
+  return <header className="workspace-bar">
+    <button className="open-rail" onClick={onMenuClick} aria-label="Open workspace navigation" aria-haspopup="dialog" aria-expanded={open}><Menu size={20}/></button>
+    <nav className="crumbs" aria-label="Breadcrumb"><PanelsTopLeft size={16}/><Link href="/dashboard">Workspace</Link><ChevronRight size={13}/><Link href={"/"+section}>{section}</Link>{detail && <><ChevronRight size={13}/><span>{detail}</span></>}</nav>
+    <Link className="settings-shortcut" href="/settings" aria-label="Workspace settings" title="Workspace settings"><Settings2 size={17}/></Link>
+  </header>;
 }

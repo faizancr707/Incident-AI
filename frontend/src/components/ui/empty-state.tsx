@@ -10,18 +10,18 @@ interface EmptyStateProps extends React.HTMLAttributes<HTMLDivElement> {
   onAction?: () => void
 }
 
-export function EmptyState({ 
-  icon, 
-  title, 
-  description, 
-  actionLabel, 
+export function EmptyState({
+  icon,
+  title,
+  description,
+  actionLabel,
   onAction,
   className,
-  ...props 
+  ...props
 }: EmptyStateProps) {
   return (
-    <div 
-      className={cn("flex flex-col items-center justify-center p-8 text-center", className)} 
+    <div
+      className={cn("workspace-empty flex flex-col items-center justify-center p-8 text-center", className)}
       {...props}
     >
       <div className="flex h-16 w-16 items-center justify-center rounded-full bg-porcelain-200 text-graphite-500 mb-4">

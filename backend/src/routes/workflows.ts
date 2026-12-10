@@ -4,13 +4,22 @@ import { workflowStore } from '../workflows/store';
 import { executeWorkflow } from '../workflows/engine';
 import { WorkflowStatus, WorkflowType, integrationConfigUpdateSchema } from '../workflows/types';
 
+import { patchRecord } from "../db";
+import { hasPermission,requirePermission } from "../middleware/auth";
+import type { IntegrationConfig } from "../workflows/types";
+
+function visibleIntegration(req:Request, item:IntegrationConfig) {
+  if(req.user && hasPermission(req.user.role,"settings","update")) return item;
+  const {webhookSecret,metadata, ...publicFields}=item;
+  return {...publicFields,webhookUrl:["github","gitlab","vercel"].includes(item.provider)?"/api/webhooks/"+item.provider:"",metadata:{connectedRepos:metadata?.connectedRepos || []}};
+}
 const router = Router();
 
 // GET /api/workflows - List all workflow executions
 // Query params: status, type, provider, limit (default 50), offset (default 0)
-router.get('/', (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   try {
-    let executions = workflowStore.getAll();
+    let executions = await workflowStore.getAll();
     
     // Filter by status
     if (req.query.status) {
@@ -41,9 +50,9 @@ router.get('/', (req: Request, res: Response) => {
 });
 
 // GET /api/workflows/stats - Workflow statistics
-router.get('/stats', (req: Request, res: Response) => {
+router.get('/stats', async (req: Request, res: Response) => {
   try {
-    const stats = workflowStore.getStats();
+    const stats = await workflowStore.getStats();
     res.json(stats);
   } catch (error: any) {
     logger.error('Error getting workflow stats', { error: error.message });
@@ -54,10 +63,10 @@ router.get('/stats', (req: Request, res: Response) => {
 const integrationRouter = Router();
 
 // GET /api/integrations & /api/workflows/integrations - List integration configs
-integrationRouter.get('/', (req: Request, res: Response) => {
+integrationRouter.get('/', async (req: Request, res: Response) => {
   try {
-    const integrations = workflowStore.getIntegrations();
-    res.json({ integrations });
+    const integrations = await workflowStore.getIntegrations();
+    res.json({integrations:integrations.map(item=>visibleIntegration(req,item))});
   } catch (error: any) {
     logger.error('Error listing integrations', { error: error.message });
     res.status(500).json({ error: 'Failed to list integrations' });
@@ -65,10 +74,10 @@ integrationRouter.get('/', (req: Request, res: Response) => {
 });
 
 // GET /api/workflows/integrations/list - List integration configs (alias)
-integrationRouter.get('/list', (req: Request, res: Response) => {
+integrationRouter.get('/list', async (req: Request, res: Response) => {
   try {
-    const integrations = workflowStore.getIntegrations();
-    res.json({ integrations });
+    const integrations = await workflowStore.getIntegrations();
+    res.json({integrations:integrations.map(item=>visibleIntegration(req,item))});
   } catch (error: any) {
     logger.error('Error listing integrations', { error: error.message });
     res.status(500).json({ error: 'Failed to list integrations' });
@@ -76,14 +85,17 @@ integrationRouter.get('/list', (req: Request, res: Response) => {
 });
 
 // POST /api/workflows/integrations/:provider/test - Test webhook connection
-integrationRouter.post('/:provider/test', (req: Request, res: Response) => {
+integrationRouter.post('/:provider/test', async (req: Request, res: Response) => {
   try {
     const provider = req.params.provider as string;
     if (!['github', 'gitlab', 'vercel', 'slack', 'pagerduty', 'datadog', 'cloudwatch', 'postgres'].includes(provider)) {
       res.status(400).json({ error: 'Invalid provider' }); return;
     }
-    logger.info('Testing integration', { provider });
-    res.json({ success: true, message: `Test webhook sent for ${provider}`, timestamp: new Date() });
+    const config=await workflowStore.getIntegration(provider);
+    if(!config || !["github","gitlab","vercel"].includes(provider)) return res.status(422).json({error:"This provider has no inbound webhook handler."});
+    const configured=!!(config.webhookSecret || process.env[provider.toUpperCase()+"_WEBHOOK_SECRET"]);
+    if(!configured) return res.status(422).json({error:"Save a signing secret before checking this configuration."});
+    res.json({success:true,message:config.lastEventAt ? `Last accepted delivery: ${config.lastEventAt}` : "Handler and secret are configured. Send a delivery from your provider to verify end-to-end connectivity."});
   } catch (error: any) {
     logger.error('Error testing integration', { error: error.message });
     res.status(500).json({ error: 'Failed to test integration' });
@@ -198,7 +210,7 @@ integrationRouter.post('/github/connect-repo', async (req: Request, res: Respons
     };
 
     // Persist to integration store metadata
-    const integration = workflowStore.getIntegration('integration-github');
+    const integration = await workflowStore.getIntegration('integration-github');
     const existingRepos: any[] = (integration?.metadata?.connectedRepos as any[]) || [];
 
     // Avoid duplicates: replace if same owner/repo already connected
@@ -207,7 +219,7 @@ integrationRouter.post('/github/connect-repo', async (req: Request, res: Respons
     );
     filteredRepos.push(connectedRepo);
 
-    workflowStore.updateIntegration('integration-github', {
+    await workflowStore.updateIntegration('integration-github', {
       metadata: {
         ...(integration?.metadata || {}),
         connectedRepos: filteredRepos,
@@ -242,9 +254,9 @@ integrationRouter.post('/github/connect-repo', async (req: Request, res: Respons
 
 // GET /api/workflows/integrations/github/repos
 // Returns the list of connected GitHub repositories
-integrationRouter.get('/github/repos', (req: Request, res: Response) => {
+integrationRouter.get('/github/repos', async (req: Request, res: Response) => {
   try {
-    const integration = workflowStore.getIntegration('integration-github');
+    const integration = await workflowStore.getIntegration('integration-github');
     const repos = (integration?.metadata?.connectedRepos as any[]) || [];
     res.json({ repos });
   } catch (error: any) {
@@ -255,10 +267,10 @@ integrationRouter.get('/github/repos', (req: Request, res: Response) => {
 
 // DELETE /api/workflows/integrations/github/repos/:owner/:repo
 // Disconnects a previously connected GitHub repository
-integrationRouter.delete('/github/repos/:owner/:repo', (req: Request, res: Response) => {
+integrationRouter.delete('/github/repos/:owner/:repo', async (req: Request, res: Response) => {
   try {
     const { owner, repo } = req.params;
-    const integration = workflowStore.getIntegration('integration-github');
+    const integration = await workflowStore.getIntegration('integration-github');
     const existingRepos: any[] = (integration?.metadata?.connectedRepos as any[]) || [];
 
     const filtered = existingRepos.filter(
@@ -270,7 +282,7 @@ integrationRouter.delete('/github/repos/:owner/:repo', (req: Request, res: Respo
       return;
     }
 
-    workflowStore.updateIntegration('integration-github', {
+    await workflowStore.updateIntegration('integration-github', {
       metadata: {
         ...(integration?.metadata || {}),
         connectedRepos: filtered,
@@ -286,15 +298,15 @@ integrationRouter.delete('/github/repos/:owner/:repo', (req: Request, res: Respo
 });
 
 // GET /api/workflows/integrations/:id - Get specific integration
-integrationRouter.get('/:id', (req: Request, res: Response) => {
+integrationRouter.get('/:id', async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    const integration = workflowStore.getIntegration(id);
+    const integration = await workflowStore.getIntegration(id);
     if (!integration) {
       res.status(404).json({ error: `Integration '${id}' not found` });
       return;
     }
-    res.json({ integration });
+    res.json({ integration:visibleIntegration(req,integration) });
   } catch (error: any) {
     logger.error('Error getting integration', { id: req.params.id, error: error.message });
     res.status(500).json({ error: 'Failed to get integration' });
@@ -302,7 +314,7 @@ integrationRouter.get('/:id', (req: Request, res: Response) => {
 });
 
 // Reusable handler for updating integration configuration (supports both PUT and POST)
-const handleUpdateIntegration = (req: Request, res: Response) => {
+const handleUpdateIntegration = async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
     const validation = integrationConfigUpdateSchema.safeParse(req.body);
@@ -314,7 +326,7 @@ const handleUpdateIntegration = (req: Request, res: Response) => {
       return;
     }
 
-    const updated = workflowStore.updateIntegration(id, validation.data);
+    const updated = await workflowStore.updateIntegration(id, validation.data);
     if (!updated) {
       res.status(404).json({ error: `Integration '${id}' not found` });
       return;
@@ -339,20 +351,20 @@ const handleUpdateIntegration = (req: Request, res: Response) => {
 };
 
 // PUT /api/workflows/integrations/:id - Update integration configuration
-integrationRouter.put('/:id', handleUpdateIntegration);
+integrationRouter.put('/:id', requirePermission('settings','update'), handleUpdateIntegration);
 
 // POST /api/workflows/integrations/:id - Update integration configuration (alias)
-integrationRouter.post('/:id', handleUpdateIntegration);
+integrationRouter.post('/:id', requirePermission('settings','update'), handleUpdateIntegration);
 
 
 // Mount integration router under /integrations on workflow router
 router.use('/integrations', integrationRouter);
 
 // GET /api/workflows/:id - Get workflow execution detail
-router.get('/:id', (req: Request, res: Response) => {
+router.get('/:id', async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    const execution = workflowStore.get(id);
+    const execution = await workflowStore.get(id);
     if (!execution) {
       res.status(404).json({ error: 'Workflow not found' });
       return;
@@ -365,17 +377,18 @@ router.get('/:id', (req: Request, res: Response) => {
 });
 
 // POST /api/workflows/:id/approve - Approve a workflow waiting for human approval
-router.post('/:id/approve', (req: Request, res: Response) => {
+router.post('/:id/approve', requirePermission('investigations','approve'), async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    const execution = workflowStore.get(id);
+    const execution = await workflowStore.get(id);
     if (!execution) { res.status(404).json({ error: 'Workflow not found' }); return; }
     if (execution.status !== 'waiting_approval') {
       res.status(400).json({ error: 'Workflow is not waiting for approval' }); return;
     }
-    workflowStore.update(id, { status: 'completed', updatedAt: new Date(), completedAt: new Date() });
+    const approved=await patchRecord('workflows',id, { status: 'completed', currentNode:'completed',nodes:execution.nodes.map(n=>n.id==='approval_gate'?{...n,status:'completed',completedAt:new Date(),output:{approvedBy:req.user?.email}}:n),updatedAt: new Date(), completedAt: new Date() }, "waiting_approval");
+    if(!approved) return res.status(409).json({error:"The workflow was already reviewed"});
     logger.info('Workflow approved', { workflowId: id, approver: req.user?.email || 'anonymous' });
-    res.json({ approved: true, workflow: workflowStore.get(id) });
+    res.json({ approved: true, workflow: await workflowStore.get(id) });
   } catch (error: any) {
     logger.error('Error approving workflow', { error: error.message });
     res.status(500).json({ error: 'Failed to approve workflow' });
@@ -383,10 +396,10 @@ router.post('/:id/approve', (req: Request, res: Response) => {
 });
 
 // POST /api/workflows/:id/retry - Retry a failed workflow
-router.post('/:id/retry', (req: Request, res: Response) => {
+router.post('/:id/retry', async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    const execution = workflowStore.get(id);
+    const execution = await workflowStore.get(id);
     if (!execution) { res.status(404).json({ error: 'Workflow not found' }); return; }
     if (execution.status !== 'failed') {
       res.status(400).json({ error: 'Only failed workflows can be retried' }); return;
@@ -395,11 +408,15 @@ router.post('/:id/retry', (req: Request, res: Response) => {
       res.status(400).json({ error: 'Maximum retries exceeded' }); return;
     }
     // Re-execute the workflow with the same event
-    const newExecution = executeWorkflow(execution.triggerEvent);
+    const claimed=await patchRecord("workflows",id,{status:"queued",updatedAt:new Date()},"failed");
+    if(!claimed) return res.status(409).json({error:"Retry already requested"});
+    let newExecution;
+    try {newExecution=await executeWorkflow(execution.triggerEvent,execution.retryCount+1);}
+    catch(error){await workflowStore.update(id,{status:"failed",retryCount:execution.retryCount+1});throw error;}
     // Mark old as cancelled
-    workflowStore.update(id, { status: 'cancelled' as any });
+    await workflowStore.update(id, { status: 'cancelled' as any });
     logger.info('Workflow retried', { oldId: id, newId: (newExecution as any).then ? 'async' : (newExecution as any).id });
-    res.json({ retried: true });
+    res.json({ retried: true, workflow:newExecution });
   } catch (error: any) {
     logger.error('Error retrying workflow', { error: error.message });
     res.status(500).json({ error: 'Failed to retry workflow' });

@@ -4,7 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "grant-admin": "tsx src/db/grant-admin.ts",
     "build": "tsc",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "prestart": "npm run build",
     "start": "node dist/index.js"
   },
   "dependencies": {

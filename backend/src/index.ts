@@ -1,4 +1,11 @@
 import "dotenv/config";
+import { settingsRoutes } from "./routes/settings";
+import { waitForRedis } from "./workflows/redis";
+import { startWorker } from "./workflows/queue";
+import { executeWorkflow } from "./workflows/engine";
+import { WorkflowEvent } from "./workflows/types";
+import { initializeDatabase } from "./db";
+import { ZodError } from "zod";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -6,7 +13,7 @@ import compression from "compression";
 import morgan from "morgan";
 import { setupTelemetry } from "./telemetry/setup";
 import { logger } from "./lib/logger";
-import { authMiddleware } from "./middleware/auth";
+import { authMiddleware, requireAuth } from "./middleware/auth";
 import { authRoutes } from "./routes/auth";
 import { incidentRoutes } from "./routes/incidents";
 import { investigationRoutes } from "./routes/investigations";
@@ -26,7 +33,7 @@ import { reportRoutes } from "./routes/reports";
 setupTelemetry();
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = Number(process.env.PORT || process.env.BACKEND_PORT || 3001);
 
 /* ── CORS Configuration ─────────────────────────────────── */
 const rawOrigins = process.env.FRONTEND_URL || "http://localhost:3000,http://localhost:3002";
@@ -40,14 +47,14 @@ app.use(
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(null, true); // Dev-friendly fallback
+        callback(null, false);
       }
     },
     credentials: true,
   })
 );
 app.use(compression());
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "10mb", verify(req, _res, bytes) { if(req.url?.startsWith("/api/webhooks/")) (req as any).rawBody=bytes; } }));
 app.use(morgan("combined", { stream: { write: (msg) => logger.info(msg.trim()) } }));
 app.use(authMiddleware); // Extract user from token on every request
 
@@ -55,6 +62,8 @@ app.use(authMiddleware); // Extract user from token on every request
 app.use("/api/auth", authRoutes);           // Public: login/logout/me
 app.use("/api/health", healthRoutes);       // Public: health check
 app.use("/api/webhooks", webhookRoutes);
+app.use("/api", requireAuth);
+app.use("/api/settings", settingsRoutes);
 app.use("/api/workflows", workflowRoutes);
 app.use("/api/integrations", integrationRoutes);
 app.use("/api/incidents", incidentRoutes);
@@ -70,17 +79,17 @@ app.use("/api/reports", reportRoutes);
 
 /* ── Error Handler ─────────────────────────────────────── */
 app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if(err instanceof ZodError) { res.status(400).json({error:err.issues.map(i=>i.message).join(", ")}); return; }
   logger.error("Unhandled error", { error: err.message, stack: err.stack, path: req.path });
   res.status(500).json({ error: "Internal server error", requestId: req.headers["x-request-id"] });
 });
 
 /* ── Start ─────────────────────────────────────────────── */
-app.listen(3001, () => {
-  logger.info(`🚀 Incident Investigator API running on port ${PORT}`);
-  logger.info(`📊 Prometheus metrics exporter listening on port 9464`);
-  logger.info(`🔍 OpenTelemetry tracing enabled`);
-  logger.info(`🔐 Auth middleware active`);
-
+Promise.all([initializeDatabase(),waitForRedis()]).then(() => {
+  startWorker(async job => {await executeWorkflow(job.data as WorkflowEvent);});
+  return app.listen(PORT, () => logger.info(`API listening on port ${PORT}`));
+}).catch(error => {
+  logger.error("Database initialization failed", {error:error.message}); process.exit(1);
 });
 
 export default app;

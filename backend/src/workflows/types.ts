@@ -69,7 +69,7 @@ export interface WorkflowResult {
   summary: string;
   details: Record<string, unknown>;
   recommendations: string[];
-  confidence: number;
+  confidence?: number;
   artifacts: WorkflowArtifact[];
 }
 

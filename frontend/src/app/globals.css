@@ -1,8 +1,12 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+@media print {
+  aside, header, nav, main > div > label, main > div > div:has(> select), button {display:none !important}
+  main, main > div, body {overflow:visible !important;height:auto !important;background:white !important}
+  div.lg\:pl-60 {padding-left:0!important}
+  main {border:0!important;box-shadow:none!important}
+}
 
 @layer base {
   :root {
@@ -12,8 +16,8 @@
     --color-emerald: #0A3D2E;
     --color-champagne: #F5DEB3;
     --color-iris: #7B5EA7;
-    --color-signal: #3B82F6;
-    --color-porcelain: #F5F5F0;
+    --color-signal: #2859E5;
+    --color-porcelain: #F6F8FC;
 
     /* Surface tokens */
     --surface-primary: var(--color-porcelain);
@@ -28,8 +32,8 @@
     --text-inverse: #FAFAF8;
 
     /* Border tokens */
-    --border-default: #E4E4E0;
-    --border-subtle: #ECECEA;
+    --border-default: #D8E0EC;
+    --border-subtle: #E1E7F0;
     --border-strong: #D4D4CE;
   }
 

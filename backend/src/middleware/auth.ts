@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { logger } from "../lib/logger";
 
 import crypto from "crypto";
+import { readRecord, listRecords, saveRecord, deleteRecord } from "../db";
 
 /* ── Types ────────────────────────────────────────────── */
 
@@ -77,41 +78,13 @@ function sanitizeUser(u: StoredUser): AuthUser {
   };
 }
 
-/* ── User Store (with Default Seed Accounts) ──────────── */
-
-const usersByEmail = new Map<string, StoredUser>();
-
-function seedInitialUsers() {
-  const defaultAccounts: Array<{ name: string; email: string; pass: string; role: UserRole; team: string }> = [
-    { name: "Sarah Chen", email: "admin@incident.ai", pass: "admin123", role: "owner", team: "Platform" },
-    { name: "Alex Rivera", email: "engineer@incident.ai", pass: "eng123", role: "engineer", team: "Backend" },
-    { name: "Jordan Lee", email: "viewer@incident.ai", pass: "view123", role: "viewer", team: "Product" },
-  ];
-
-  for (const acc of defaultAccounts) {
-    const normalized = acc.email.toLowerCase().trim();
-    if (!usersByEmail.has(normalized)) {
-      usersByEmail.set(normalized, {
-        id: `usr_${acc.role}`,
-        name: acc.name,
-        email: normalized,
-        passwordHash: hashPassword(acc.pass),
-        role: acc.role,
-        team: acc.team,
-        createdAt: new Date().toISOString(),
-      });
-    }
-  }
-}
-seedInitialUsers();
-
-export function registerUser(
+export async function registerUser(
   name: string,
   email: string,
   password: string,
   role: UserRole = "engineer",
-  team: string = "Engineering"
-): { success: boolean; user?: AuthUser; token?: string; error?: string } {
+  team?: string
+): Promise<{ success: boolean; user?: AuthUser; token?: string; error?: string }> {
   const normalized = email.toLowerCase().trim();
   if (!name.trim()) return { success: false, error: "Name is required" };
   if (!normalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
@@ -119,9 +92,6 @@ export function registerUser(
   }
   if (!password || password.length < 6) {
     return { success: false, error: "Password must be at least 6 characters" };
-  }
-  if (usersByEmail.has(normalized)) {
-    return { success: false, error: "An account with this email already exists" };
   }
 
   const user: StoredUser = {
@@ -134,48 +104,48 @@ export function registerUser(
     createdAt: new Date().toISOString(),
   };
 
-  usersByEmail.set(normalized, user);
+  if (!await saveRecord("accounts", normalized, user, true)) return {success:false,error:"An account with this email already exists"};
   logger.info("User registered", { email: normalized, role: user.role });
 
-  const session = createSessionForUser(user);
+  const session = await createSessionForUser(user);
   return { success: true, user: sanitizeUser(user), token: session.token };
 }
 
-export function getAllUsers(): AuthUser[] {
-  return Array.from(usersByEmail.values()).map(sanitizeUser);
+export async function getAllUsers(): Promise<AuthUser[]> {
+  return (await listRecords<StoredUser>("accounts")).map(sanitizeUser);
 }
 
 /* ── Session Store (Token-based with TTL) ─────────────── */
 
-const sessions = new Map<string, { user: AuthUser; expiresAt: number }>();
+const tokenKey = (token:string) => crypto.createHash("sha256").update(token).digest("hex");
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-function createSessionForUser(user: StoredUser): { token: string; user: AuthUser } {
+async function createSessionForUser(user: StoredUser): Promise<{ token: string; user: AuthUser }> {
   const token = `session_${crypto.randomBytes(24).toString("hex")}`;
   const authUser = sanitizeUser(user);
-  sessions.set(token, { user: authUser, expiresAt: Date.now() + SESSION_TTL_MS });
+  await saveRecord("sessions",tokenKey(token), { user: authUser, expiresAt: Date.now() + SESSION_TTL_MS });
   return { token, user: authUser };
 }
 
-export function createSession(email: string, password: string): { token: string; user: AuthUser } | null {
+export async function createSession(email: string, password: string): Promise<{ token: string; user: AuthUser } | null> {
   const normalized = email.toLowerCase().trim();
-  const entry = usersByEmail.get(normalized);
+  const entry = await readRecord<StoredUser>("accounts", normalized);
   if (!entry || !verifyPassword(password, entry.passwordHash)) return null;
 
-  const session = createSessionForUser(entry);
+  const session = await createSessionForUser(entry);
   logger.info("User logged in", { email: normalized, role: entry.role });
   return session;
 }
 
-export function destroySession(token: string): void {
-  sessions.delete(token);
+export async function destroySession(token: string) {
+  await deleteRecord("sessions",tokenKey(token));
 }
 
-export function getSession(token: string): AuthUser | null {
-  const session = sessions.get(token);
+export async function getSession(token: string): Promise<AuthUser | null> {
+  const session = await readRecord("sessions",tokenKey(token));
   if (!session) return null;
   if (Date.now() > session.expiresAt) {
-    sessions.delete(token);
+    await deleteRecord("sessions",tokenKey(token));
     return null;
   }
   return session.user;
@@ -201,11 +171,10 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction):
     return;
   }
   const token = header.slice(7);
-  const user = getSession(token);
-  if (user) {
-    req.user = user;
-  }
-  next();
+  getSession(token).then(user => {
+    if (user) req.user = user;
+    next();
+  }).catch(next);
 }
 
 /** Require authentication */

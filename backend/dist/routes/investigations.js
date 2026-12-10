@@ -6,36 +6,49 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.investigationRoutes = void 0;
 const express_1 = require("express");
 const agents_1 = require("../ai/agents");
+const node_crypto_1 = require("node:crypto");
+const zod_1 = require("zod");
 const db_1 = require("../db");
+const incidents_1 = require("../db/incidents");
+const route_1 = require("../lib/route");
 const store_1 = require("../workflows/store");
 const openai_1 = __importDefault(require("openai"));
 exports.investigationRoutes = (0, express_1.Router)();
+exports.investigationRoutes.get("/:id/tasks", (0, route_1.route)(async (req, res) => { res.json(await (0, db_1.listRecords)("tasks/" + req.params.id)); }));
+exports.investigationRoutes.post("/:id/tasks", (0, route_1.route)(async (req, res) => {
+    if (!await (0, incidents_1.findIncident)(req.params.id))
+        return res.status(404).json({ error: "Incident not found" });
+    const input = zod_1.z.object({ title: zod_1.z.string().trim().min(1).max(500), assignee: zod_1.z.string().trim().max(255).default("") }).parse(req.body);
+    const task = { id: (0, node_crypto_1.randomUUID)(), ...input };
+    await (0, db_1.saveRecord)("tasks/" + req.params.id, task.id, task);
+    res.status(201).json(task);
+}));
 // GET /api/investigations
-exports.investigationRoutes.get("/", async (req, res) => {
-    const incidents = db_1.db.data?.incidents || [];
-    const list = incidents.map((inc) => {
-        const liveState = (0, agents_1.getInvestigationState)(inc.id);
+exports.investigationRoutes.get("/", (0, route_1.route)(async (req, res) => {
+    const incidents = await (0, incidents_1.listIncidents)();
+    const list = await Promise.all(incidents.filter(inc => inc.aiInvestigation.stage !== "idle").map(async (inc) => {
+        const liveState = await (0, agents_1.getInvestigationState)(inc.id);
         return {
             incidentId: inc.id,
             title: inc.title,
             severity: inc.severity,
             status: liveState ? liveState.currentStep : inc.status,
-            active: inc.aiInvestigation?.active || !!liveState,
-            confidence: liveState?.rootCause?.confidence || inc.aiInvestigation?.confidence || 0,
+            active: inc.aiInvestigation?.active,
+            confidence: liveState?.rootCause?.confidence ?? inc.aiInvestigation?.confidence ?? null,
             stepsCount: liveState?.steps?.length || 0,
         };
-    });
+    }));
     res.json({ investigations: list });
-});
+}));
 // GET /api/investigations/:id
 exports.investigationRoutes.get("/:id", async (req, res) => {
     try {
         const { id } = req.params;
-        const state = (0, agents_1.getInvestigationState)(id);
+        const state = await (0, agents_1.getInvestigationState)(id);
         if (state) {
             return res.json({ investigation: state });
         }
-        const incident = db_1.db.data?.incidents?.find((i) => i.id === id);
+        const incident = await (0, incidents_1.findIncident)(id);
         if (!incident) {
             return res.status(404).json({ error: "Investigation not found" });
         }
@@ -54,7 +67,7 @@ exports.investigationRoutes.get("/:id", async (req, res) => {
 exports.investigationRoutes.get("/:id/steps", async (req, res) => {
     try {
         const { id } = req.params;
-        const state = (0, agents_1.getInvestigationState)(id);
+        const state = await (0, agents_1.getInvestigationState)(id);
         return res.json({ steps: state?.steps || [] });
     }
     catch (error) {
@@ -65,7 +78,7 @@ exports.investigationRoutes.get("/:id/steps", async (req, res) => {
 exports.investigationRoutes.get("/:id/evidence", async (req, res) => {
     try {
         const { id } = req.params;
-        const state = (0, agents_1.getInvestigationState)(id);
+        const state = await (0, agents_1.getInvestigationState)(id);
         return res.json({ evidence: state?.evidence || [] });
     }
     catch (error) {
@@ -76,7 +89,7 @@ exports.investigationRoutes.get("/:id/evidence", async (req, res) => {
 exports.investigationRoutes.get("/:id/root-cause", async (req, res) => {
     try {
         const { id } = req.params;
-        const state = (0, agents_1.getInvestigationState)(id);
+        const state = await (0, agents_1.getInvestigationState)(id);
         return res.json({ rootCause: state?.rootCause || null });
     }
     catch (error) {
@@ -87,7 +100,9 @@ exports.investigationRoutes.get("/:id/root-cause", async (req, res) => {
 exports.investigationRoutes.post(["/:id/run", "/:id/investigate", "/:id/trigger"], async (req, res) => {
     try {
         const id = req.params.id;
-        const state = (0, agents_1.executeInvestigation)(id);
+        if (!await (0, incidents_1.findIncident)(id))
+            return res.status(404).json({ error: "Incident not found" });
+        const state = await (0, agents_1.executeInvestigation)(id);
         res.json({
             success: true,
             message: `LangGraph investigation initiated for ${id}`,
@@ -108,14 +123,15 @@ exports.investigationRoutes.post("/:id/ask", async (req, res) => {
         if (!question || typeof question !== "string" || !question.trim()) {
             return res.status(400).json({ error: "Question is required" });
         }
-        const state = (0, agents_1.getInvestigationState)(id);
-        const incident = db_1.db.data?.incidents?.find((i) => i.id === id);
+        const state = await (0, agents_1.getInvestigationState)(id);
+        const incident = await (0, incidents_1.findIncident)(id);
         if (!incident) {
             return res.status(404).json({ error: "Incident not found" });
         }
-        const githubIntegration = store_1.workflowStore.getIntegration("integration-github");
+        const settings = await (0, db_1.readRecord)("settings", "workspace");
+        const githubIntegration = await store_1.workflowStore.getIntegration("integration-github");
         const connectedRepos = githubIntegration?.metadata?.connectedRepos || [];
-        const primaryRepo = connectedRepos[0]?.fullName || "faizancr707/Incident-AI";
+        const primaryRepo = connectedRepos[0]?.fullName || "No repository connected";
         // If an OpenAI API Key is present in the environment, use real LLM
         if (process.env.OPENAI_API_KEY) {
             try {
@@ -127,13 +143,13 @@ Connected Repository: ${primaryRepo}.
 Root Cause Findings: ${state?.rootCause?.summary || "Investigation in progress"}.
 Give concise, highly actionable, technical SRE answers based strictly on these facts.`;
                 const completion = await openai.chat.completions.create({
-                    model: "gpt-4o-mini",
+                    model: settings?.model || "gpt-4o-mini",
                     messages: [
                         { role: "system", content: systemPrompt },
                         { role: "user", content: question.trim() },
                     ],
-                    max_tokens: 350,
-                    temperature: 0.2,
+                    max_tokens: settings?.maxTokens ?? 350,
+                    temperature: settings?.temperature ?? 0.2,
                 });
                 const reply = completion.choices[0]?.message?.content;
                 if (reply) {
@@ -156,7 +172,7 @@ Give concise, highly actionable, technical SRE answers based strictly on these f
             reply = `Remediation for ${incident.id}: Review recent releases on repository ${primaryRepo} affecting service ${incident.service}. If degradation started immediately following a deployment, revert the commit to restore baseline operations.`;
         }
         else if (lower.includes("commit") || lower.includes("pr") || lower.includes("change") || lower.includes("repo") || lower.includes("github")) {
-            reply = `Connected repository: ${primaryRepo}. Automated correlation links ${incident.service} to changes on ${primaryRepo}. Review pull requests merged within 1 hour prior to ${new Date(incident.startedAt).toLocaleTimeString()}.`;
+            reply = `Connected repository: ${primaryRepo}. Check the deployment history for ${incident.service} to establish a correlation. Review pull requests merged within 1 hour prior to ${new Date(incident.startedAt).toLocaleTimeString()}.`;
         }
         else if (lower.includes("mitigate") || lower.includes("fix") || lower.includes("solution") || lower.includes("prevent")) {
             reply = `Action items for ${incident.service}: 1) Verify healthy pods or instances for ${incident.service}, 2) Check upstream load balancers and database connection pools, 3) Add automated canary verification before full rollout.`;
@@ -166,7 +182,7 @@ Give concise, highly actionable, technical SRE answers based strictly on these f
             reply = `Investigation status for ${incident.id}: ${activeSteps.length} of ${state?.steps?.length || 0} stages completed. Current workflow state: ${state?.currentStep || "idle"}.`;
         }
         else {
-            reply = `AI SRE Agent: Investigating incident ${incident.id} on ${incident.service} (${incident.severity.toUpperCase()}). Reported impact: ${incident.impact || incident.title}. Correlated with repository ${primaryRepo}.`;
+            reply = `AI SRE Agent: Investigating incident ${incident.id} on ${incident.service} (${incident.severity.toUpperCase()}). Reported impact: ${incident.impact || incident.title}. Repository configuration: ${primaryRepo}.`;
         }
         return res.json({
             response: reply,

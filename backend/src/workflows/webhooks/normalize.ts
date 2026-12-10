@@ -25,14 +25,14 @@ export function normalizeGitHubEvent(eventHeader: string, payload: Record<string
     eventType,
     action,
     repository: {
-      name: repo.name || "unknown-repo",
-      fullName: repo.full_name || repo.name || "unknown-org/unknown-repo",
+      name: repo.name || "",
+      fullName: repo.full_name || repo.name || "",
       url: repo.html_url || repo.url || "",
-      defaultBranch: repo.default_branch || "main",
+      defaultBranch: repo.default_branch || "",
     },
     sender: {
       id: String(sender.id || "0"),
-      login: sender.login || "unknown-user",
+      login: sender.login || "",
       avatarUrl: sender.avatar_url,
     },
     payload,
@@ -42,6 +42,8 @@ export function normalizeGitHubEvent(eventHeader: string, payload: Record<string
     receivedAt: new Date(),
   };
 
+  const check=payload.check_run || payload.check_suite;
+  if(check) event.pipeline={id:String(check.id),status:check.conclusion || check.status,url:check.html_url || check.details_url};
   if (payload.pull_request) {
     const pr = payload.pull_request;
     event.pullRequest = {
@@ -49,8 +51,8 @@ export function normalizeGitHubEvent(eventHeader: string, payload: Record<string
       title: pr.title || "",
       state: pr.state || "open",
       url: pr.html_url || "",
-      baseBranch: pr.base?.ref || "main",
-      headBranch: pr.head?.ref || "feature",
+      baseBranch: pr.base?.ref || "",
+      headBranch: pr.head?.ref || "",
     };
     if (!event.commitSha && pr.head?.sha) {
       event.commitSha = pr.head.sha;
@@ -61,7 +63,7 @@ export function normalizeGitHubEvent(eventHeader: string, payload: Record<string
     const d = payload.deployment;
     event.deployment = {
       id: String(d.id),
-      environment: d.environment || "production",
+      environment: d.environment || "",
       url: d.url || payload.deployment_status?.target_url,
       status: payload.deployment_status?.state || "pending",
     };
@@ -105,14 +107,14 @@ export function normalizeGitLabEvent(eventHeader: string, payload: Record<string
     eventType,
     action,
     repository: {
-      name: project.name || "gitlab-repo",
-      fullName: project.path_with_namespace || project.name || "gitlab-org/repo",
+      name: project.name || "",
+      fullName: project.path_with_namespace || project.name || "",
       url: project.web_url || project.homepage || "",
-      defaultBranch: project.default_branch || "main",
+      defaultBranch: project.default_branch || "",
     },
     sender: {
       id: String(payload.user_id || user.id || "0"),
-      login: user.username || payload.user_username || payload.user_name || "gitlab-user",
+      login: user.username || payload.user_username || payload.user_name || "",
       avatarUrl: user.avatar_url || payload.user_avatar,
     },
     payload,
@@ -122,6 +124,7 @@ export function normalizeGitLabEvent(eventHeader: string, payload: Record<string
     receivedAt: new Date(),
   };
 
+  if(objectKind==="deployment") event.deployment={id:String(payload.deployment_id || payload.id || event.id),environment:payload.environment || "",status:payload.status || "",url:payload.environment_external_url};
   if (payload.object_attributes && objectKind === "merge_request") {
     const mr = payload.object_attributes;
     event.pullRequest = {
@@ -129,8 +132,8 @@ export function normalizeGitLabEvent(eventHeader: string, payload: Record<string
       title: mr.title || "",
       state: mr.state || "opened",
       url: mr.url || "",
-      baseBranch: mr.target_branch || "main",
-      headBranch: mr.source_branch || "feature",
+      baseBranch: mr.target_branch || "",
+      headBranch: mr.source_branch || "",
     };
   }
 
@@ -164,7 +167,7 @@ export function normalizeVercelEvent(eventTypeHeader: string, payload: Record<st
     eventType = "deployment_status";
   }
 
-  const repoName = deploymentData.meta?.githubRepo || project.name || "vercel-app";
+  const repoName = deploymentData.meta?.githubRepo || project.name || deploymentData.name || "";
   const repoFullName = deploymentData.meta?.githubCommitOrg
     ? `${deploymentData.meta.githubCommitOrg}/${repoName}`
     : repoName;
@@ -180,11 +183,11 @@ export function normalizeVercelEvent(eventTypeHeader: string, payload: Record<st
       url: deploymentData.meta?.githubCommitOrg
         ? `https://github.com/${repoFullName}`
         : deploymentData.url ? `https://${deploymentData.url}` : "",
-      defaultBranch: "main",
+      defaultBranch: deploymentData.meta?.githubCommitRef || "",
     },
     sender: {
       id: String(user.id || "0"),
-      login: user.username || deploymentData.meta?.githubCommitAuthorName || "vercel-user",
+      login: user.username || deploymentData.meta?.githubCommitAuthorName || "",
       avatarUrl: user.avatar,
     },
     payload,
@@ -192,9 +195,9 @@ export function normalizeVercelEvent(eventTypeHeader: string, payload: Record<st
     commitSha: deploymentData.meta?.githubCommitSha,
     deployment: {
       id: deploymentData.id || String(eventId),
-      environment: deploymentData.target || "production",
+      environment: deploymentData.target || payload.payload?.target || "",
       url: deploymentData.url ? `https://${deploymentData.url}` : undefined,
-      status: deploymentData.readyState || deploymentData.status || "BUILDING",
+      status: deploymentData.readyState || deploymentData.status || rawType.split(".").pop() || "",
     },
     timestamp: new Date(),
     receivedAt: new Date(),

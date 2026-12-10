@@ -1,3 +1,4 @@
+import { route } from "../lib/route";
 import { Router } from "express";
 import {
   createSession,
@@ -11,61 +12,61 @@ import {
 export const authRoutes = Router();
 
 /** POST /api/auth/register */
-authRoutes.post("/register", (req, res) => {
+authRoutes.post("/register", route(async (req, res) => {
   const { name, email, password, team } = req.body;
-  if (!name || !email || !password) {
+  if (typeof name !== "string" || typeof email !== "string" || typeof password !== "string" || (team != null && typeof team !== "string")) {
     res.status(400).json({ error: "Name, email, and password are required" });
     return;
   }
-  const result = registerUser(name, email, password, "engineer", team || "Engineering");
+  const result = await registerUser(name, email, password, "engineer", team);
   if (!result.success) {
     res.status(400).json({ error: result.error || "Failed to register user" });
     return;
   }
   res.status(201).json({ token: result.token, user: result.user });
-});
+}));
 
 /** POST /api/auth/login */
-authRoutes.post("/login", (req, res) => {
+authRoutes.post("/login", route(async (req, res) => {
   const { email, password } = req.body;
-  if (!email || !password) {
+  if (typeof email !== "string" || typeof password !== "string") {
     res.status(400).json({ error: "Email and password are required" });
     return;
   }
-  const result = createSession(email, password);
+  const result = await createSession(email, password);
   if (!result) {
     res.status(401).json({ error: "Invalid email or password" });
     return;
   }
   res.json({ token: result.token, user: result.user });
-});
+}));
 
 /** POST /api/auth/logout */
-authRoutes.post("/logout", (req, res) => {
+authRoutes.post("/logout", route(async (req, res) => {
   const header = req.headers.authorization;
   if (header?.startsWith("Bearer ")) {
-    destroySession(header.slice(7));
+    await destroySession(header.slice(7));
   }
   res.json({ success: true });
-});
+}));
 
 /** GET /api/auth/me */
-authRoutes.get("/me", (req, res) => {
+authRoutes.get("/me", route(async (req, res) => {
   const header = req.headers.authorization;
   if (!header?.startsWith("Bearer ")) {
     res.status(401).json({ error: "Not authenticated" });
     return;
   }
-  const user = getSession(header.slice(7));
+  const user = await getSession(header.slice(7));
   if (!user) {
     res.status(401).json({ error: "Session expired" });
     return;
   }
   res.json({ user });
-});
+}));
 
 /** GET /api/auth/users */
-authRoutes.get("/users", requireAuth, (_req, res) => {
-  res.json({ users: getAllUsers() });
-});
+authRoutes.get("/users", requireAuth, route(async (_req, res) => {
+  res.json({ users: await getAllUsers() });
+}));
 

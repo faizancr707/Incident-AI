@@ -27,18 +27,18 @@ const config: Config = {
         },
         // Graphite — dark foundation, navigation, code surfaces
         graphite: {
-          DEFAULT: "#1E2028",
+          DEFAULT: "#202D43",
           50: "#E8E8EA",
           100: "#D1D1D5",
           200: "#A3A3AB",
           300: "#757581",
-          400: "#474757",
-          500: "#30323C",
-          600: "#282A32",
+          400: "#506078",
+          500: "#46556B",
+          600: "#34435B",
           700: "#1E2028",
-          800: "#16171D",
-          900: "#0E0F13",
-          950: "#0A0A0D",
+          800: "#25344C",
+          900: "#19263D",
+          950: "#111C31",
         },
         // Emerald Ink — deep analytical / AI surfaces
         emerald: {
@@ -65,7 +65,7 @@ const config: Config = {
           500: "#EEC882",
           600: "#E7B251",
           700: "#D99A25",
-          800: "#A8771C",
+          800: "#825B12",
           900: "#775514",
         },
         // Royal Iris — AI intelligence, agent states, reasoning
@@ -84,27 +84,27 @@ const config: Config = {
         },
         // Signal Blue — telemetry, traces, infrastructure
         signal: {
-          DEFAULT: "#3B82F6",
+          DEFAULT: "#3766DF",
           50: "#EFF6FF",
           100: "#DBEAFE",
           200: "#BFDBFE",
           300: "#93C5FD",
           400: "#60A5FA",
           500: "#3B82F6",
-          600: "#2563EB",
+          600: "#2859E5",
           700: "#1D4ED8",
           800: "#1E40AF",
           900: "#1E3A8A",
         },
         // Porcelain — light background, content surfaces
         porcelain: {
-          DEFAULT: "#F5F5F0",
+          DEFAULT: "#F5F7FC",
           50: "#FFFFFF",
-          100: "#FAFAF8",
-          200: "#F5F5F0",
-          300: "#ECECE4",
-          400: "#E0E0D6",
-          500: "#D4D4C8",
+          100: "#F8FAFD",
+          200: "#F5F7FC",
+          300: "#DCE3EE",
+          400: "#CAD4E2",
+          500: "#B6C4D6",
           600: "#B8B8AA",
           700: "#9C9C8C",
           800: "#7A7A6E",
@@ -120,7 +120,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: [
-          "Inter",
+          "Geist",
           "-apple-system",
           "BlinkMacSystemFont",
           "Segoe UI",
@@ -128,7 +128,7 @@ const config: Config = {
           "sans-serif",
         ],
         mono: [
-          "JetBrains Mono",
+          "Geist Mono",
           "Fira Code",
           "Consolas",
           "Monaco",

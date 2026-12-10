@@ -60,9 +60,9 @@ export default function WorkflowDetailPage() {
       }
     }
 
-    if (id) {
-      load();
-    }
+    if (id) load();
+    const timer=setInterval(()=>{getWorkflowById(id).then(r=>{if(isMounted)setWorkflow(r.workflow);}).catch(()=>{});},5000);
+    return ()=>{isMounted=false;clearInterval(timer);};
   }, [id]);
 
   const toggleNodeExpand = (nodeId: string) => {
@@ -72,14 +72,8 @@ export default function WorkflowDetailPage() {
   const handleApprove = async () => {
     setActionLoading(true);
     try {
-      await approveWorkflow(id);
-      setWorkflow((prev: any) => ({
-        ...prev,
-        status: "completed",
-        nodes: prev.nodes.map((n: any) =>
-          n.id === "approval_gate" ? { ...n, status: "completed" } : n
-        ),
-      }));
+      const result=await approveWorkflow(id);
+      setWorkflow(result.workflow);
     } catch (err) {
       alert("Error approving workflow");
     } finally {
@@ -135,9 +129,9 @@ export default function WorkflowDetailPage() {
   const event = workflow.triggerEvent;
 
   return (
-    <div className="min-h-screen bg-porcelain-100/60 pb-16">
+    <div className="route-page pb-12">
       {/* Top Banner */}
-      <div className="bg-white border-b border-porcelain-200 px-6 py-6 sm:px-8">
+      <div className="route-heading">
         <div className="max-w-6xl mx-auto">
           <Link
             href="/workflows"
@@ -150,9 +144,9 @@ export default function WorkflowDetailPage() {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <span className="text-2xl font-bold font-mono text-graphite-950">
+                <h1 className="break-all font-mono">
                   {workflow.id}
-                </span>
+                </h1>
                 <span className="text-xs uppercase tracking-wider font-bold px-2.5 py-1 rounded-md bg-graphite-900 text-porcelain-100 font-mono">
                   {workflow.workflowType}
                 </span>
@@ -251,7 +245,7 @@ export default function WorkflowDetailPage() {
                   LangGraph Synthesis: {workflow.result.summary}
                 </h3>
                 <p className="text-xs text-emerald-800">
-                  Confidence Score: <span className="font-bold font-mono">{(workflow.result.confidence * 100).toFixed(0)}%</span>
+                  Confidence Score: <span className="font-bold font-mono">{workflow.result.confidence == null ? "Unscored" : (workflow.result.confidence * 100).toFixed(0)+"%"}</span>
                 </p>
                 {workflow.result.recommendations && workflow.result.recommendations.length > 0 && (
                   <div className="mt-2.5">

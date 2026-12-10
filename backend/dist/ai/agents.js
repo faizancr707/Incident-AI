@@ -10,6 +10,9 @@ const langgraph_1 = require("@langchain/langgraph");
 const uuid_1 = require("uuid");
 const store_1 = require("../workflows/store");
 const db_1 = require("../db");
+const incidents_1 = require("../db/incidents");
+const history_1 = require("../db/history");
+const observability_1 = require("../db/observability");
 /* ── Agent Definitions ─────────────────────────────────── */
 exports.agentConfigs = [
     {
@@ -186,13 +189,17 @@ const InvestigationAnnotation = langgraph_1.Annotation.Root({
         reducer: (state, update) => ({ ...state, ...update })
     })
 });
-function getRealIncident(incidentId) {
-    return db_1.db?.data?.incidents?.find((i) => i.id === incidentId);
+async function signals(kind, id) {
+    const incident = await (0, incidents_1.findIncident)(id);
+    const from = Date.parse(incident.startedAt) - 3600000;
+    const until = incident.resolvedAt ? Date.parse(incident.resolvedAt) : Date.now();
+    return (await (0, observability_1.observations)(kind)).filter(row => row.service === incident.service && (!row.environment || row.environment === incident.environment)
+        && Date.parse(row.timestamp) >= from && Date.parse(row.timestamp) <= until);
 }
 // Live Investigation Nodes
 async function detectNode(state) {
     logger_1.logger.info(`Running detectNode for ${state.incidentId}`);
-    const incident = getRealIncident(state.incidentId);
+    const incident = await (0, incidents_1.findIncident)(state.incidentId);
     const serviceName = incident?.service || "monitored-service";
     const severity = incident?.severity || "critical";
     const title = incident?.title || "Incident detected";
@@ -209,7 +216,6 @@ async function detectNode(state) {
                 type: "alert",
                 title: `${severity.toUpperCase()} Alert: ${serviceName}`,
                 description: incident?.impact || `Production alert triggered for ${serviceName}`,
-                confidence: 0.95,
                 source: "Incident Dispatcher",
                 timestamp: new Date(),
                 data: { service: serviceName, severity, environment: incident?.environment || "production" }
@@ -218,59 +224,58 @@ async function detectNode(state) {
 }
 async function collectLogsNode(state) {
     logger_1.logger.info(`Running collectLogsNode for ${state.incidentId}`);
-    const incident = getRealIncident(state.incidentId);
+    const incident = await (0, incidents_1.findIncident)(state.incidentId);
     const serviceName = incident?.service;
-    const logs = (db_1.db?.data?.logs || []).filter((l) => !serviceName || l.service === serviceName);
+    const logs = await signals("logs", state.incidentId);
     const findings = logs.length > 0
-        ? [`Analyzed ${logs.length} log events for ${serviceName || "system"}. Found ${logs.filter((l) => l.level === "error").length} error records.`]
+        ? [`Analyzed ${logs.length} log events for ${serviceName || "system"}. Found ${logs.filter((l) => String(l.level).toUpperCase() === "ERROR").length} error records.`]
         : [`No ingested log streams found for ${serviceName || "service"}. Connect logging integration or OpenTelemetry collector to correlate runtime logs.`];
     return {
         currentStep: "analyze_traces",
+        evidence: logs.map(row => ({ id: row.id, type: "log", title: row.message, description: row.message, timestamp: row.timestamp, source: row.service, data: row })),
         steps: [{ id: "collect_logs", agent: "log-analyst", status: "completed", findings }]
     };
 }
 async function analyzeTracesNode(state) {
     logger_1.logger.info(`Running analyzeTracesNode for ${state.incidentId}`);
-    const incident = getRealIncident(state.incidentId);
+    const incident = await (0, incidents_1.findIncident)(state.incidentId);
     const serviceName = incident?.service;
-    const traces = (db_1.db?.data?.traces || []).filter((t) => !serviceName || t.service === serviceName);
+    const traces = await signals("traces", state.incidentId);
     const findings = traces.length > 0
-        ? [`Evaluated ${traces.length} distributed trace spans for ${serviceName}. Found high latency in service call tree.`]
+        ? [`Evaluated ${traces.length} distributed trace spans for ${serviceName}. ${traces.filter(t => t.status === "error" || t.status === "timeout").length} spans reported errors or timeouts.`]
         : [`No distributed trace spans received for ${serviceName || "service"}. Verify OpenTelemetry tracing instrumentation.`];
     return {
         currentStep: "inspect_deployment",
+        evidence: traces.map(row => ({ id: row.id, type: "trace", title: row.operation, description: row.status, timestamp: row.timestamp, source: row.service, data: row })),
         steps: [{ id: "analyze_traces", agent: "trace-analyst", status: "completed", findings }]
     };
 }
 async function inspectDeploymentNode(state) {
     logger_1.logger.info(`Running inspectDeploymentNode for ${state.incidentId}`);
-    const integration = store_1.workflowStore.getIntegration("integration-github");
-    const connectedRepos = integration?.metadata?.connectedRepos || [];
-    const findings = [];
-    const evidence = [];
-    if (connectedRepos.length > 0) {
-        const primaryRepo = connectedRepos[0];
-        findings.push(`Correlated incident context with verified repository: ${primaryRepo.fullName} (${primaryRepo.private ? "private" : "public"}, default branch: ${primaryRepo.defaultBranch})`);
-        evidence.push({
-            id: (0, uuid_1.v4)(),
-            type: "git_repository",
-            title: `Connected Repository: ${primaryRepo.fullName}`,
-            description: `Target repository ${primaryRepo.url} verified via GitHub API (default branch: ${primaryRepo.defaultBranch})`,
-            confidence: 0.9,
-            source: "GitHub Integration",
-            timestamp: new Date(),
-            data: {
-                repoFullName: primaryRepo.fullName,
-                repoUrl: primaryRepo.url,
-                defaultBranch: primaryRepo.defaultBranch,
-                isPrivate: primaryRepo.private,
-                hasToken: primaryRepo.hasToken,
-            },
-        });
+    const incident = await (0, incidents_1.findIncident)(state.incidentId);
+    const deployments = await signals("deployments", state.incidentId);
+    const from = Date.parse(incident.startedAt) - 3600000;
+    const until = incident.resolvedAt ? Date.parse(incident.resolvedAt) : Date.now();
+    const evidence = deployments.map(row => ({
+        id: row.id, type: "deployment", title: row.version, description: row.message || row.status,
+        source: row.service, timestamp: new Date(row.timestamp), data: row
+    }));
+    for (const run of await store_1.workflowStore.getAll()) {
+        const event = run.triggerEvent;
+        const when = new Date(event.timestamp).getTime();
+        const sameService = [event.repository.name, event.repository.fullName].some(name => name?.toLowerCase() === incident.service.toLowerCase());
+        if (!sameService || when < from || when > until)
+            continue;
+        if (event.pullRequest || (event.deployment && event.deployment.environment === incident.environment)) {
+            const change = event.pullRequest || event.deployment;
+            evidence.push({ id: run.id, type: event.pullRequest ? "code_change" : "deployment",
+                title: event.pullRequest?.title || `Deployment ${event.deployment?.id}`,
+                description: `Provider event from ${event.repository.fullName}`, source: event.provider, timestamp: new Date(event.timestamp),
+                data: { ...change, workflowId: run.id, commit: event.commitSha } });
+        }
     }
-    else {
-        findings.push("No GitHub repositories connected. Link a repository in Integrations to enable automated code change correlation.");
-    }
+    const findings = evidence.length ? [`Found ${evidence.length} deployment or code change records in the investigation window.`]
+        : ["No matching deployment or code change records in the investigation window."];
     return {
         currentStep: "analyze_database",
         steps: [{ id: "inspect_deployment", agent: "github-analyst", status: "completed", findings }],
@@ -279,11 +284,8 @@ async function inspectDeploymentNode(state) {
 }
 async function analyzeDatabaseNode(state) {
     logger_1.logger.info(`Running analyzeDatabaseNode for ${state.incidentId}`);
-    const incident = getRealIncident(state.incidentId);
-    const dbStatus = db_1.isMockDB ? "In-memory LiveStore" : "PostgreSQL Database";
-    const findings = [
-        `Database status: ${dbStatus}. Checked active transactions and query performance for ${incident?.service || "monitored services"}.`
-    ];
+    const incident = await (0, incidents_1.findIncident)(state.incidentId);
+    const findings = [`Incident records use ${db_1.pool ? "PostgreSQL" : "SQLite"}. Database query samples are unavailable for ${incident.service}.`];
     return {
         currentStep: "search_knowledge",
         steps: [{ id: "analyze_database", agent: "database-analyst", status: "completed", findings }]
@@ -291,8 +293,8 @@ async function analyzeDatabaseNode(state) {
 }
 async function searchKnowledgeNode(state) {
     logger_1.logger.info(`Running searchKnowledgeNode for ${state.incidentId}`);
-    const incident = getRealIncident(state.incidentId);
-    const runbooks = (db_1.db?.data?.knowledge || []).filter((k) => k.service === incident?.service);
+    const incident = await (0, incidents_1.findIncident)(state.incidentId);
+    const runbooks = (await (0, observability_1.observations)("knowledge")).filter((k) => k.service === incident?.service || k.tags?.includes(incident?.service));
     const findings = runbooks.length > 0
         ? [`Matched ${runbooks.length} organization runbooks for ${incident?.service}.`]
         : [`No internal runbooks matched for ${incident?.service || "service"}.`];
@@ -303,7 +305,7 @@ async function searchKnowledgeNode(state) {
 }
 async function synthesizeNode(state) {
     logger_1.logger.info(`Running synthesizeNode for ${state.incidentId}`);
-    const incident = getRealIncident(state.incidentId);
+    const incident = await (0, incidents_1.findIncident)(state.incidentId);
     const title = incident?.title || "Production Incident";
     const service = incident?.service || "monitored service";
     const impact = incident?.impact || "Service degradation reported";
@@ -312,16 +314,10 @@ async function synthesizeNode(state) {
         currentStep: "report",
         steps: [{ id: "synthesize", agent: "root-cause-analyst", status: "completed", findings: [`Synthesized investigation findings for ${incident?.id || state.incidentId}`] }],
         rootCause: {
-            summary: `${severity.toUpperCase()} impact on ${service}: ${title}. ${impact}`,
-            confidence: 0.88,
-            evidence: [
-                `Incident Reported: ${title}`,
-                `Service Target: ${service}`,
-                `Severity Level: ${severity}`,
-                `Environment: ${incident?.environment || "production"}`
-            ],
-            recommendation: `Inspect ${service} deployment metrics, evaluate recent configuration changes, and check upstream error rates.`,
-            contributingFactors: [`Impact reported: ${impact}`]
+            summary: `The incident report identifies ${service} as affected. A root cause has not been confirmed.`,
+            evidence: state.evidence.map(item => item.id),
+            recommendation: `Compare the recorded evidence with deployment and dependency changes for ${service}.`,
+            contributingFactors: []
         }
     };
 }
@@ -353,11 +349,14 @@ function createInvestigationWorkflow() {
         .addEdge("report", langgraph_1.END);
     return workflow.compile();
 }
-const investigations = new Map();
-function getInvestigationState(incidentId) {
-    return investigations.get(incidentId) || null;
+const running = new Set();
+async function getInvestigationState(incidentId) {
+    return await (0, db_1.readRecord)("investigations", incidentId) || await (0, history_1.readInvestigationHistory)(incidentId);
 }
-function executeInvestigation(incidentId) {
+async function executeInvestigation(incidentId) {
+    if (running.has(incidentId))
+        return getInvestigationState(incidentId);
+    running.add(incidentId);
     const workflow = createInvestigationWorkflow();
     const initialState = {
         incidentId,
@@ -378,18 +377,27 @@ function executeInvestigation(incidentId) {
         agentMessages: [],
         metadata: { startedAt: new Date(), incidentId },
     };
-    investigations.set(incidentId, initialState);
+    try {
+        await (0, db_1.saveRecord)("investigations", incidentId, initialState);
+        const incident = await (0, incidents_1.findIncident)(incidentId);
+        await (0, incidents_1.modifyIncident)(incidentId, { ...(incident.status === "detected" ? { status: "investigating" } : {}), aiInvestigation: { stage: "detect", progress: 0, active: true } });
+    }
+    catch (error) {
+        running.delete(incidentId);
+        throw error;
+    }
     (async () => {
         try {
             const stream = await workflow.stream(initialState);
             for await (const stateUpdate of stream) {
-                const currentState = investigations.get(incidentId);
+                const currentState = await getInvestigationState(incidentId);
                 if (currentState) {
                     const nodeName = Object.keys(stateUpdate)[0];
                     const update = stateUpdate[nodeName];
                     let mergedSteps = [...currentState.steps];
                     if (update.steps) {
                         for (const u of update.steps) {
+                            u.completedAt = new Date();
                             const idx = mergedSteps.findIndex((s) => s.id === u.id);
                             if (idx !== -1)
                                 mergedSteps[idx] = { ...mergedSteps[idx], ...u };
@@ -397,18 +405,23 @@ function executeInvestigation(incidentId) {
                                 mergedSteps.push(u);
                         }
                     }
-                    investigations.set(incidentId, {
+                    await (0, db_1.saveRecord)("investigations", incidentId, {
                         ...currentState,
                         ...update,
                         steps: mergedSteps,
                         evidence: currentState.evidence.concat(update.evidence || []),
                         agentMessages: currentState.agentMessages.concat(update.agentMessages || [])
                     });
+                    await (0, incidents_1.modifyIncident)(incidentId, { aiInvestigation: { active: update.currentStep !== "completed", stage: update.currentStep, progress: Math.round(100 * mergedSteps.filter(s => s.status === "completed").length / mergedSteps.length) } });
                 }
             }
         }
         catch (error) {
             logger_1.logger.error(`Error executing investigation ${incidentId}`, { error });
+            await (0, incidents_1.modifyIncident)(incidentId, { aiInvestigation: { active: false, stage: "failed", progress: 0 } });
+        }
+        finally {
+            running.delete(incidentId);
         }
     })();
     return initialState;

@@ -1,12 +1,14 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { User } from "@/lib/auth";
 import {
   login as apiLogin,
   register as apiRegister,
   logout as apiLogout,
   getMe,
+  ApiError,
 } from "@/lib/api";
 
 interface AuthContextType {
@@ -20,45 +22,42 @@ interface AuthContextType {
   ) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   isAuthenticated: boolean;
+  loading: boolean;
+  sessionError: Error | null;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient=useQueryClient();
+  const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState<Error | null>(null);
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
     let isMounted = true;
     async function initAuth() {
-      const storedUser = localStorage.getItem("auth_user");
-      const storedToken = localStorage.getItem("auth_token");
-
-      if (storedUser) {
-        try {
-          setUser(JSON.parse(storedUser));
-        } catch {
-          localStorage.removeItem("auth_user");
-        }
-      }
-
+      const storedToken=localStorage.getItem("auth_token");
       if (storedToken) {
         try {
           const res = await getMe();
-          if (isMounted && res && res.user) {
+          if (isMounted && localStorage.getItem("auth_token") === storedToken && res?.user) {
             setUser(res.user);
             localStorage.setItem("auth_user", JSON.stringify(res.user));
           }
-        } catch {
-          // Token expired or invalid
-          if (isMounted && !storedUser) {
+        } catch (error) {
+          if (!isMounted || localStorage.getItem("auth_token") !== storedToken) return;
+          if (error instanceof ApiError && error.status === 401) {
             localStorage.removeItem("auth_token");
-            setUser(null);
+            localStorage.removeItem("auth_user");
+          } else {
+            setSessionError(new Error("Unable to verify your session. Check your connection and try again."));
           }
         }
       }
     }
 
-    initAuth();
+    initAuth().finally(()=>{if(isMounted)setLoading(false);});
     return () => {
       isMounted = false;
     };
@@ -68,6 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await apiLogin(email, password);
       if (res && res.token && res.user) {
+        setSessionError(null);
         setUser(res.user);
         localStorage.setItem("auth_token", res.token);
         localStorage.setItem("auth_user", JSON.stringify(res.user));
@@ -88,6 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await apiRegister(name, email, password, team);
       if (res && res.token && res.user) {
+        setSessionError(null);
         setUser(res.user);
         localStorage.setItem("auth_token", res.token);
         localStorage.setItem("auth_user", JSON.stringify(res.user));
@@ -100,6 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    queryClient.clear();
     apiLogout().catch(() => {});
     setUser(null);
     localStorage.removeItem("auth_user");
@@ -114,6 +116,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         register,
         logout,
         isAuthenticated: !!user,
+        loading,
+        sessionError,
       }}
     >
       {children}

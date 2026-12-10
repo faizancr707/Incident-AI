@@ -99,12 +99,15 @@ export function ServiceNodeCard({
 
   return (
     <motion.div
-      initial={{ scale: 0.92, opacity: 0 }}
-      animate={{ scale: 1, opacity: 1 }}
+      initial={{ y: 4 }}
+      animate={{ y: 0 }}
       transition={{ delay, duration: 0.35, ease: "easeOut" }}
       onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); } } : undefined}
       className={cn(
-        "relative rounded-2xl border p-4.5 text-center flex flex-col items-center justify-center gap-2.5 min-w-[170px] sm:min-w-[190px] max-w-[230px] transition-all select-none",
+        "service-node relative rounded-2xl border p-5 text-center flex flex-col items-center justify-center gap-2.5 min-w-[170px] sm:min-w-[190px] max-w-[230px] transition-all select-none",
         style.card,
         onClick && "cursor-pointer hover:-translate-y-0.5",
         className
